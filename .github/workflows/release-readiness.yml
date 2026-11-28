@@ -41,9 +41,12 @@ on:
         required: true
         type: string
 
+# A release-readiness verdict must finish: a cancelled run leaves the
+# release check with no verdict (temper ci.concurrency, release_cancellable).
+# Runs for the same ref queue instead of cancelling each other.
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read

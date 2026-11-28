@@ -12,6 +12,12 @@
 name: gate-probe
 on:
   pull_request:
+# A newer push to the same PR supersedes the probe of the older head; runs
+# for any other event are never cancelled (temper ci.concurrency,
+# pr_not_cancelled).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 jobs:
