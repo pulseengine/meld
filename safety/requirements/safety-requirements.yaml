@@ -4415,3 +4415,22 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-28T10:00:00Z
+  - id: SR-146
+    type: sw-req
+    title: "--component gives a bare export's lift the memory and realloc its source lift names"
+    status: implemented
+    release: v0.74.0
+    description: "In --component output, the canon lift of a bare (world-level) export shall carry memory and string encoding whenever the source lift names a memory or the export has a post-return, and realloc whenever the source lift names one, resolved to the fused function the source realloc became (#486). Before this the bare path added memory only with a post-return and never added realloc, so a bare export taking a string or list was lifted with no options and the component was invalid. The interface and bare paths share one realloc resolver (realloc_core_func)."
+    links:
+      - type: derives-from
+        target: SYS-4
+    fields:
+      verification-criteria: >
+        Fails if the #486 reproduction (bare export len: func(s: string) ->
+        u32), fused with --component under --memory multi or shared, is
+        refused, fails to instantiate under wasmtime, or returns anything but
+        5 for len("hello"), the unfused component's result.
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-11-28T18:00:00Z

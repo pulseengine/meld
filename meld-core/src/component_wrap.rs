@@ -2251,35 +2251,14 @@ fn assemble_component(
                     .any(|o| matches!(o, CanonicalOption::Realloc(_)))
             {
                 let fused_fn = resolve_lift_realloc(lc, all_components, merged, src_realloc)?;
-                let realloc_idx = match realloc_by_fused_func.get(&fused_fn) {
-                    Some(&c) => c,
-                    None => {
-                        let name = fused_info
-                            .exports
-                            .iter()
-                            .find(|(_, k, idx)| {
-                                *k == wasmparser::ExternalKind::Func && *idx == fused_fn
-                            })
-                            .map(|(n, _, _)| n.clone())
-                            .ok_or_else(|| {
-                                Error::EncodingError(format!(
-                                    "the realloc a canon lift names (fused function \
-                                     {fused_fn}) is not exported from the fused module"
-                                ))
-                            })?;
-                        let mut aliases = ComponentAliasSection::new();
-                        aliases.alias(Alias::CoreInstanceExport {
-                            instance: fused_instance,
-                            kind: ExportKind::Func,
-                            name: &name,
-                        });
-                        component.section(&aliases);
-                        let c = core_func_idx;
-                        core_func_idx += 1;
-                        realloc_by_fused_func.insert(fused_fn, c);
-                        c
-                    }
-                };
+                let realloc_idx = realloc_core_func(
+                    fused_fn,
+                    fused_info,
+                    fused_instance,
+                    &mut component,
+                    &mut core_func_idx,
+                    &mut realloc_by_fused_func,
+                )?;
                 lift_options.push(CanonicalOption::Realloc(realloc_idx));
             }
             // Propagate P3 async/callback from source component's canon lift
@@ -2455,10 +2434,18 @@ fn assemble_component(
             None => define_bare_func_type(&mut component, &mut component_type_idx),
         };
 
-        // Lift options: memory + string encoding + post-return when cleanup is
-        // needed (scalar exports keep the empty option list).
+        // Lift options: memory + string encoding when the export needs memory
+        // (cleanup via post-return, or a source lift that names a memory, as for
+        // string or list parameters), realloc when the source lift names one,
+        // post-return when cleanup is needed. Scalar exports keep the empty
+        // option list. #486: memory and realloc used to be added only with a
+        // post-return, so a bare export taking a string got `(canon lift
+        // (core func N))` with no options and an invalid component.
         let mut lift_options: Vec<CanonicalOption> = Vec::new();
-        if let Some(pr_idx) = post_return_core_idx {
+        let source_names_memory = source_lift
+            .as_ref()
+            .is_some_and(|(_, o)| o.memory.is_some());
+        if post_return_core_idx.is_some() || source_names_memory {
             // #481: map the source lift's memory option to its fused index.
             let bare_memory = match source_lift.as_ref().and_then(|(_, o)| o.memory) {
                 Some(m) => {
@@ -2486,6 +2473,20 @@ fn assemble_component(
                 .map(|(_, opts)| source_string_encoding_option(opts.string_encoding))
                 .unwrap_or(CanonicalOption::UTF8);
             lift_options.push(enc);
+        }
+        if let Some(src_realloc) = source_lift.as_ref().and_then(|(_, o)| o.realloc) {
+            let fused_fn = resolve_lift_realloc(source, all_components, merged, src_realloc)?;
+            let realloc_idx = realloc_core_func(
+                fused_fn,
+                fused_info,
+                fused_instance,
+                &mut component,
+                &mut core_func_idx,
+                &mut realloc_by_fused_func,
+            )?;
+            lift_options.push(CanonicalOption::Realloc(realloc_idx));
+        }
+        if let Some(pr_idx) = post_return_core_idx {
             lift_options.push(CanonicalOption::PostReturn(pr_idx));
         }
 
@@ -3148,6 +3149,46 @@ fn source_string_encoding_option(
         parser::CanonStringEncoding::Utf16 => wasm_encoder::CanonicalOption::UTF16,
         parser::CanonStringEncoding::CompactUtf16 => wasm_encoder::CanonicalOption::CompactUTF16,
     }
+}
+
+/// The wrapper core function index of the realloc a canon lift names, as fused
+/// function `fused_fn`. Reuses the alias when one exists, else aliases the
+/// fused module's export of that function. Shared by the interface and bare
+/// export paths (#476, #486), so the two cannot pick different reallocs.
+fn realloc_core_func(
+    fused_fn: u32,
+    fused_info: &FusedModuleInfo,
+    fused_instance: u32,
+    component: &mut wasm_encoder::Component,
+    core_func_idx: &mut u32,
+    cache: &mut std::collections::HashMap<u32, u32>,
+) -> Result<u32> {
+    use wasm_encoder::{Alias, ComponentAliasSection, ExportKind};
+    if let Some(&c) = cache.get(&fused_fn) {
+        return Ok(c);
+    }
+    let name = fused_info
+        .exports
+        .iter()
+        .find(|(_, k, idx)| *k == wasmparser::ExternalKind::Func && *idx == fused_fn)
+        .map(|(n, _, _)| n.clone())
+        .ok_or_else(|| {
+            Error::EncodingError(format!(
+                "the realloc a canon lift names (fused function {fused_fn}) is not \
+                 exported from the fused module"
+            ))
+        })?;
+    let mut aliases = ComponentAliasSection::new();
+    aliases.alias(Alias::CoreInstanceExport {
+        instance: fused_instance,
+        kind: ExportKind::Func,
+        name: &name,
+    });
+    component.section(&aliases);
+    let c = *core_func_idx;
+    *core_func_idx += 1;
+    cache.insert(fused_fn, c);
+    Ok(c)
 }
 
 /// The fused memory index (== wrapper core memory index) a SOURCE canon-lift /
