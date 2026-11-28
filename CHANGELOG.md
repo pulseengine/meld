@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- `--component` output lifts a bare (world-level) export with the `memory`, string encoding and `realloc` its source lift names (#486). The bare-export path added `memory` only with a post-return and never `realloc`, so an export taking a string or list was lifted with no options; meld refused its own output with "canonical option `memory` is required". The interface and bare paths now share one realloc resolver.
+
 ## [0.73.0] - 2026-11-28
 
 ### Changed

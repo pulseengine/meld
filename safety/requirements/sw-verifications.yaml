@@ -2265,3 +2265,16 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-28T10:00:00Z
+  - id: SWV-156
+    type: sw-verification
+    title: "Verification of SR-146: bare export lift options in --component output"
+    status: implemented
+    release: v0.74.0
+    description: "meld-core/tests/component_bare_export_lift_486.rs fuses the #486 reproduction, a component whose bare export len: func(s: string) -> u32 lifts with memory and realloc, with --component under --memory multi and shared, instantiates the unfused source and each output with wasmtime's component API and requires len(\"hello\") == 5 in all three. Potency: against main's component_wrap.rs the multi-memory fusion fails output validation with \"canonical option `memory` is required\", the #486 error."
+    links:
+      - type: verifies
+        target: SR-146
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-11-28T18:00:00Z
