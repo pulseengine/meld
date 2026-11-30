@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - `--component` output lifts a bare (world-level) export with the `memory`, string encoding and `realloc` its source lift names (#486). The bare-export path added `memory` only with a post-return and never `realloc`, so an export taking a string or list was lifted with no options; meld refused its own output with "canonical option `memory` is required". The interface and bare paths now share one realloc resolver.
+- A type alias to an outer component (`alias outer ... (type)`) declared directly in a component now takes a type index when parsed. It got none, so each later type index in that component resolved to the wrong type, and size queries answered for that type and called the answer exact. The alias itself is not resolved and counts as unknown. Such aliases inside instance types were already counted. No test fixture had one directly in a component; `an_outer_type_alias_keeps_its_type_index` in `parser.rs` covers it.
 
 ## [0.73.0] - 2026-11-28
 
