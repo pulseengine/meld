@@ -190,6 +190,55 @@ fn a_stream_type_only_in_a_nested_instance_type_counts() {
     fuse_shared(&[wat::parse_str(&control).expect("parses")]).expect("no stream");
 }
 
+/// Exporting an instance takes an instance index that has no entry in
+/// `component_instance_defs`, so the type must be looked up through
+/// `component_instance_def`. Both instances here export a type named `s`: a
+/// stream from `g` and a record from `h`. Read without the translation, `g`
+/// is `h`, and `h` does not exist.
+#[test]
+fn a_type_is_looked_up_in_the_right_instance_after_an_instance_export() {
+    let types = |from: &str| {
+        format!(
+            r#"
+            (type $Z (instance))
+            (type $G (instance (type $s (stream u8)) (export "s" (type (eq $s)))))
+            (type $H (instance
+              (type $r (record (field "x" u32))) (export "s" (type (eq $r)))))
+            (import "z" (instance $z (type $Z)))
+            (export "e" (instance $z))
+            (import "g" (instance $g (type $G)))
+            (import "h" (instance $h (type $H)))
+            (alias export ${from} "s" (type $t))
+            (type $f (func (result $t)))"#
+        )
+    };
+    let caller = |ty: &str| {
+        let wat = CALLER
+            .replace(
+                "TYPES",
+                &format!("(type $s0 {ty}) (import \"s\" (type $s (eq $s0)))"),
+            )
+            .replace("RESULT", "$s");
+        wat::parse_str(wat).expect("caller parses")
+    };
+    let callee =
+        |from| wat::parse_str(CALLEE.replace("TYPES", &types(from))).expect("callee parses");
+
+    let mut fuser = Fuser::new(FuserConfig {
+        memory_strategy: MemoryStrategy::MultiMemory,
+        attestation: false,
+        ..Default::default()
+    });
+    for input in [caller("(stream u8)"), callee("g")] {
+        fuser.add_component(&input).expect("meld parses it");
+    }
+    let err = fuser.fuse().expect_err("g's type is a stream");
+    assert!(err.to_string().contains("signature carries a"), "{err}");
+
+    fuse_shared(&[caller(r#"(record (field "x" u32))"#), callee("h")])
+        .expect("h's type is a record");
+}
+
 /// Each `export` of a type makes an alias of the one before. meld followed
 /// them by recursion and overflowed the stack.
 #[test]

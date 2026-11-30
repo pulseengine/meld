@@ -2228,8 +2228,7 @@ impl ParsedComponent {
         else {
             return None;
         };
-        let ComponentInstanceDef::Import(import) =
-            self.component_instance_defs.get(*instance_index as usize)?
+        let ComponentInstanceDef::Import(import) = self.component_instance_def(*instance_index)?
         else {
             return None;
         };
