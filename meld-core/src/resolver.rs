@@ -1066,6 +1066,64 @@ const BUILTIN_FAMILIES: &[&str] = &[
     "thread-yield-then-promote",
 ];
 
+/// #680: the imports that reach the lowering wired to `fixup_import` through
+/// wit-component's shim, each as a copy of `fixup_import` under the calling
+/// module's index and its own names for the import.
+///
+/// A lowering that needs the main module's memory cannot be passed to it
+/// directly. wit-component passes a shim export `"<n>"` that calls through
+/// slot `<n>` of the shim's `$imports` table, and a fixup module, which
+/// imports that table and the lowering as `"<n>"`, fills the slot. (The same
+/// convention [`shim_producer_name`] follows for built-ins, #662.)
+fn shim_callers(
+    components: &[ParsedComponent],
+    graph: &DependencyGraph,
+    fixup_import: &UnresolvedImport,
+) -> Vec<UnresolvedImport> {
+    let component_idx = fixup_import.component_idx;
+    if fixup_import.field_name.parse::<u32>().is_err() {
+        return Vec::new();
+    }
+    let in_component = || {
+        graph
+            .module_resolutions
+            .iter()
+            .filter(move |r| r.component_idx == component_idx)
+    };
+    let Some(table_module) = components
+        .get(component_idx)
+        .and_then(|c| c.core_modules.get(fixup_import.module_idx))
+        .and_then(|m| {
+            m.imports
+                .iter()
+                .find(|i| i.name == "$imports" && matches!(i.kind, ImportKind::Table(_)))
+        })
+        .map(|i| i.module.as_str())
+    else {
+        return Vec::new();
+    };
+    let Some(shim) = in_component()
+        .find(|r| {
+            r.from_module == fixup_import.module_idx
+                && r.import_name == "$imports"
+                && r.from_import_module == table_module
+        })
+        .map(|r| r.to_module)
+    else {
+        return Vec::new();
+    };
+    in_component()
+        .filter(|r| r.to_module == shim && r.export_name == fixup_import.field_name)
+        .map(|r| {
+            let mut import = fixup_import.clone();
+            import.module_idx = r.from_module;
+            import.module_name = r.from_import_module.clone();
+            import.field_name = r.import_name.clone();
+            import
+        })
+        .collect()
+}
+
 /// #662: the producer name for a wit-component fixup import `"<n>"`.
 ///
 /// The fixup module imports the shim's table as `$imports` and fills slot
@@ -3177,8 +3235,15 @@ impl Resolver {
         let mut per_component: HashMap<usize, Lowers> = HashMap::new();
         // (component, module) -> that module's async-lowered imports, each with
         // whether the lowering is of a world-level func import.
-        let mut async_imports: HashMap<(usize, usize), Vec<(&UnresolvedImport, bool)>> =
+        let mut async_imports: HashMap<(usize, usize), Vec<(UnresolvedImport, bool)>> =
             HashMap::new();
+        // The world-level ones of those, in import order, without the copies
+        // `shim_callers` adds: the refusals below name the same import every
+        // time.
+        let mut world_imports: Vec<&UnresolvedImport> = Vec::new();
+        // (component, module, core module name, core field name) of each
+        // import traced to a lowering without the async option.
+        let mut sync_imports: HashSet<(usize, usize, String, String)> = HashSet::new();
         for u in &graph.unresolved_imports {
             let Some(lower) = u.lower_core_func else {
                 continue;
@@ -3192,15 +3257,29 @@ impl Resolver {
                     build_canon_import_names(component).1,
                 )
             });
-            if lowers.get(&lower).is_some_and(|o| o.async_) {
-                async_imports
-                    .entry((u.component_idx, u.module_idx))
-                    .or_default()
-                    .push((u, world.contains(&lower)));
+            let Some(options) = lowers.get(&lower) else {
+                continue;
+            };
+            // #680: the module that makes the call may reach the lowering
+            // through wit-component's shim. The adapter site then names that
+            // module's import, not the fixup's.
+            let callers = std::iter::once(u.clone()).chain(shim_callers(components, graph, u));
+            if options.async_ {
+                let world = world.contains(&lower);
+                if world {
+                    world_imports.push(u);
+                }
+                for import in callers {
+                    async_imports
+                        .entry((import.component_idx, import.module_idx))
+                        .or_default()
+                        .push((import, world));
+                }
+            } else {
+                sync_imports.extend(
+                    callers.map(|i| (i.component_idx, i.module_idx, i.module_name, i.field_name)),
+                );
             }
-        }
-        if async_imports.is_empty() {
-            return Ok(Vec::new());
         }
         // An adapter site names the caller import by its core names, its display
         // names, or, for a world-level func import (display field empty), by
@@ -3237,39 +3316,57 @@ impl Resolver {
                 on_edge.insert((u.component_idx, lower));
             }
         }
-        for list in async_imports.values() {
-            if let Some((u, _)) = list.iter().find(|(u, world)| {
-                *world
-                    && !u
-                        .lower_core_func
-                        .is_some_and(|l| on_edge.contains(&(u.component_idx, l)))
-            }) {
-                let host_name = u.display_module.as_deref().unwrap_or(&u.module_name);
-                // The component-level import is satisfied by another fused
-                // component, but no core call could be wired (the callee's
-                // core export is `[async-lift]f`): still the #548 edge.
-                if let Some((to_comp, export)) = graph
-                    .resolved_imports
-                    .get(&(u.component_idx, host_name.to_string()))
-                {
-                    return Err(Error::UnsupportedFeature(format!(
-                        "component {} calls `{host_name}` (core import `{}::{}`) with the async \
+        // #680: an `[async-lower]` site whose lowering was not traced above
+        // would get the sync callback-driving adapter, and the caller would
+        // read the callee's result as its subtask status.
+        if let Some((_, site)) = graph.adapter_sites.iter().enumerate().find(|(idx, site)| {
+            site.from_component != site.to_component
+                && site.import_name.starts_with("[async-lower]")
+                && !edges.iter().any(|(e, _)| e == idx)
+                // Traced to a sync lowering: only the name says async.
+                && !sync_imports.contains(&(
+                    site.from_component,
+                    site.from_module,
+                    site.import_module.clone(),
+                    site.import_name.clone(),
+                ))
+        }) {
+            return Err(Error::UnsupportedFeature(format!(
+                "component {} calls `{}` in component {} (`{}`) with the async calling \
+                 convention, but meld could not trace the call to its `canon lower`. \
+                 Refusing rather than wiring it as a sync call (ADR-10 step 3, #680)",
+                site.from_component, site.import_name, site.to_component, site.export_name
+            )));
+        }
+        if let Some(u) = world_imports.iter().find(|u| {
+            !u.lower_core_func
+                .is_some_and(|l| on_edge.contains(&(u.component_idx, l)))
+        }) {
+            let host_name = u.display_module.as_deref().unwrap_or(&u.module_name);
+            // The component-level import is satisfied by another fused
+            // component, but no core call could be wired (the callee's
+            // core export is `[async-lift]f`): still the #548 edge.
+            if let Some((to_comp, export)) = graph
+                .resolved_imports
+                .get(&(u.component_idx, host_name.to_string()))
+            {
+                return Err(Error::UnsupportedFeature(format!(
+                    "component {} calls `{host_name}` (core import `{}::{}`) with the async \
                          calling convention, and component {to_comp} implements it (`{export}`). \
                          meld cannot fuse an async-lower call between components yet: it needs \
                          real subtasks run by the host scheduler (ADR-10, #548). Refusing \
                          instead of leaving the call unresolved",
-                        u.component_idx, u.module_name, u.field_name
-                    )));
-                }
-                return Err(Error::UnsupportedFeature(format!(
-                    "core import {}::{} lowers the world-level function import `{host_name}` \
+                    u.component_idx, u.module_name, u.field_name
+                )));
+            }
+            return Err(Error::UnsupportedFeature(format!(
+                "core import {}::{} lowers the world-level function import `{host_name}` \
                      with the async option, and meld has no name for it that keeps the async \
                      calling convention: emitting it as `{host_name}` with an empty field would \
                      let a host bind it as a sync call (#560; the name is settled with the host \
                      under ADR-10)",
-                    u.module_name, u.field_name
-                )));
-            }
+                u.module_name, u.field_name
+            )));
         }
         Ok(edges)
     }
