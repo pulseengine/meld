@@ -900,10 +900,10 @@ fn across_the_whole_corpus_a_world_keeps_what_its_imports_and_resources_need() {
 /// Most pass a `stream` or `future` handle across a fused call, which meld
 /// refuses until streams and futures cross components (#666, ADR-10 step 6).
 /// `stream-write-cancel` carries a resource handle as a stream element
-/// (#142 iv). Two async callees return through a task.return shim whose
-/// stored results do not match the caller's type, which meld refuses rather
-/// than emit an invalid adapter (#680). `map` needs the component-model map
-/// feature, which meld's parser does not enable (#567).
+/// (#142 iv). `rust-spawn-and-await` calls a function with the async calling
+/// convention whose types an async edge does not carry yet (#548, #680).
+/// `map` needs the component-model map feature, which meld's parser does not
+/// enable (#567).
 const STREAM_OR_FUTURE: &str = "and its signature carries a";
 /// #666: a call wit-component routes through its shim is an async edge now,
 /// and the edge refuses the value types it does not carry yet.
