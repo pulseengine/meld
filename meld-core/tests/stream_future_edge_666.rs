@@ -68,3 +68,133 @@ fn run_gives_42(name: &str) {
         .expect("run");
     assert_eq!(run.call(&mut store, ()).expect("runs"), 42);
 }
+
+/// A callee that exports `get`, with core type `() -> i32`. `TYPES` must
+/// define `$f`, the type of `get`.
+const CALLEE: &str = r#"
+  (component $A
+    TYPES
+    (core module $m (func (export "get") (result i32) (i32.const 42)))
+    (core instance $i (instantiate $m))
+    (func $get (type $f) (canon lift (core func $i "get")))
+    (export "get" (func $get)))"#;
+
+/// A caller of `get`, whose type is `(func (result RESULT))`. It also defines
+/// `TYPES`.
+const CALLER: &str = r#"
+  (component $B
+    TYPES
+    (import "get" (func $get (result RESULT)))
+    (core func $lowered (canon lower (func $get)))
+    (core module $m
+      (import "a" "get" (func $get (result i32)))
+      (func (export "run") (result i32) (call $get)))
+    (core instance $a (export "get" (func $lowered)))
+    (core instance $i (instantiate $m (with "a" (instance $a))))
+    (func (export "run") (result u32) (canon lift (core func $i "run"))))"#;
+
+fn fuse_shared(inputs: &[Vec<u8>]) -> meld_core::Result<Vec<u8>> {
+    let mut fuser = Fuser::new(FuserConfig {
+        memory_strategy: MemoryStrategy::MultiMemory,
+        attestation: false,
+        shared_handle_table: true,
+        ..Default::default()
+    });
+    for input in inputs {
+        fuser.add_component(input)?;
+    }
+    fuser.fuse()
+}
+
+/// When meld cannot resolve a type, it must not read that as "no stream": the
+/// call would be fused, and `--shared-handle-table` would not list it.
+#[test]
+fn a_type_meld_cannot_resolve_is_refused_when_a_component_has_streams() {
+    let from_nested_component = r#"
+        (component $n (type $s (stream u32)) (export "t" (type $s)))
+        (instance $ni (instantiate $n))
+        (alias export $ni "t" (type $t))
+        (type $f (func (result $t)))"#;
+    let from_nested_instance = r#"
+        (type $it (instance
+          (type $s (stream u32))
+          (type $inner (instance (export "t" (type (eq $s)))))
+          (export "inner" (instance (type $inner)))))
+        (import "imp" (instance $imp (type $it)))
+        (alias export $imp "inner" (instance $in))
+        (alias export $in "t" (type $t))
+        (type $f (func (result $t)))"#;
+    let aliased_function_type = r#"
+        (type $it (instance
+          (type $s (stream u32))
+          (type $fo (func (result $s)))
+          (export "ft" (type (eq $fo)))))
+        (import "imp" (instance $imp (type $it)))
+        (alias export $imp "ft" (type $f))"#;
+    let caller = CALLER
+        .replace("TYPES", "(type $s (stream u32))")
+        .replace("RESULT", "$s");
+    for (name, types) in [
+        ("nested component", from_nested_component),
+        ("nested instance", from_nested_instance),
+        ("aliased function type", aliased_function_type),
+    ] {
+        let inputs = [&caller, &CALLEE.replace("TYPES", types)]
+            .map(|wat| wat::parse_str(wat).unwrap_or_else(|e| panic!("{name}: {e}")));
+        let err = fuse_shared(&inputs).expect_err(name);
+        assert!(err.to_string().contains("cannot resolve"), "{name}: {err}");
+    }
+}
+
+/// A component whose only stream type is `TYPE`, reached by both
+/// sub-components through an outer alias. Flattening drops this component.
+fn through_outer_alias(ty: &str) -> Vec<u8> {
+    let alias = "(alias outer 1 $t (type $s))";
+    let callee = CALLEE.replace("TYPES", &format!("{alias} (type $f (func (result $s)))"));
+    let caller = CALLER.replace("TYPES", alias).replace("RESULT", "$s");
+    let wat = format!(
+        r#"(component
+          (type $t {ty})
+          {callee}
+          {caller}
+          (instance $a (instantiate $A))
+          (instance $b (instantiate $B (with "get" (func $a "get"))))
+          (export "run" (func $b "run")))"#
+    );
+    wat::parse_str(wat).expect("fixture parses")
+}
+
+/// An outer alias has no entry in meld's type numbering, so every type after
+/// it is the wrong one. Without a stream or future, such input is not refused.
+#[test]
+fn an_outer_type_alias_is_refused_when_a_component_has_streams() {
+    let err = fuse_shared(&[through_outer_alias("(stream u32)")]).expect_err("may be a stream");
+    assert!(err.to_string().contains("outer type alias"), "{err}");
+    fuse_shared(&[through_outer_alias("u32")]).expect("no component has a stream or future");
+}
+
+/// Each `export` of a type makes an alias of the one before. meld followed
+/// them by recursion and overflowed the stack.
+#[test]
+fn a_long_chain_of_type_aliases_is_followed() {
+    let mut types = "(type $t0 (stream u32))".to_string();
+    for i in 1..=60_000 {
+        types += &format!(r#"(export $t{i} "t{i}" (type $t{}))"#, i - 1);
+    }
+    types += "(type $f (func (result $t60000)))";
+    let caller = CALLER
+        .replace("TYPES", "(type $s (stream u32))")
+        .replace("RESULT", "$s");
+    let mut fuser = Fuser::new(FuserConfig {
+        memory_strategy: MemoryStrategy::MultiMemory,
+        attestation: false,
+        ..Default::default()
+    });
+    for wat in [&caller, &CALLEE.replace("TYPES", &types)] {
+        fuser
+            .add_component(&wat::parse_str(wat).expect("fixture parses"))
+            .expect("meld parses it");
+    }
+    let err = fuser.fuse().expect_err("a stream crosses");
+    assert!(err.to_string().contains("signature carries a"), "{err}");
+}

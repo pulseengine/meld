@@ -3066,6 +3066,21 @@ impl Resolver {
         async_edges: &[(usize, u32)],
     ) -> Result<Vec<SharedHandle>> {
         let mut shared = Vec::new();
+        let any_p3 = components.iter().any(|c| c.mentions_stream_or_future());
+        // A type meld cannot resolve may hide a stream or future. It cannot
+        // when no component has any.
+        let check_unknown = |site: &AdapterSite, what: &str| {
+            if !any_p3 {
+                return Ok(());
+            }
+            Err(Error::UnsupportedFeature(format!(
+                "component {} calls `{}` in component {} (core export `{}`), and meld cannot \
+                 resolve {what}, so it cannot tell whether a stream or future crosses. Some \
+                 of these components use streams or futures, so meld refuses the call, also \
+                 with --shared-handle-table (#666)",
+                site.from_component, site.import_name, site.to_component, site.export_name
+            )))
+        };
         let mut per_component: HashMap<usize, HashMap<(usize, u32), Vec<u32>>> = HashMap::new();
         for (site_idx, site) in graph.adapter_sites.iter().enumerate() {
             if site.from_component == site.to_component {
@@ -3099,10 +3114,18 @@ impl Resolver {
             let Some(types) = lift_types.get(&(site.to_module, site.export_func_idx)) else {
                 continue;
             };
+            if component.has_outer_type_alias() {
+                check_unknown(
+                    site,
+                    "its type, because an outer type alias in the callee shifts meld's type \
+                     numbering",
+                )?;
+            }
             for t in types {
                 let Some(ComponentTypeKind::Function { params, results }) =
                     component.get_type_definition(*t).map(|t| &t.kind)
                 else {
+                    check_unknown(site, "its function type")?;
                     continue;
                 };
                 let values = params
@@ -3111,8 +3134,13 @@ impl Resolver {
                     .map(|(i, (_, v))| (Some(i), v))
                     .chain(results.iter().map(|(_, v)| (None, v)));
                 for (param, value) in values {
-                    let Some(handle) = component.p3_handle_in_valtype(value) else {
-                        continue;
+                    let handle = match component.p3_search_valtype(value) {
+                        crate::parser::P3Search::Found(handle) => handle,
+                        crate::parser::P3Search::Absent => continue,
+                        crate::parser::P3Search::Unknown => {
+                            check_unknown(site, "the type of a parameter or result")?;
+                            continue;
+                        }
                     };
                     let refuse = |why: &str| {
                         Error::UnsupportedFeature(format!(
@@ -3560,12 +3588,12 @@ impl Resolver {
             };
             // #666: a stream or future is an `i32` handle. Without
             // `--shared-handle-table`, one has already been refused.
-            let classify = |v: &ComponentValType| match callee.p3_handle_in_valtype(v) {
-                Some(handle) if handle.direct && self.shared_handle_table => {
+            let classify = |v: &ComponentValType| match callee.p3_search_valtype(v) {
+                crate::parser::P3Search::Found(h) if h.direct && self.shared_handle_table => {
                     Some(EdgeValue::Prim(crate::parser::PrimitiveValType::U32))
                 }
-                Some(_) => None,
-                None => EdgeValue::classify(callee, v),
+                crate::parser::P3Search::Found(_) => None,
+                _ => EdgeValue::classify(callee, v),
             };
             let mut borrow_reps = Vec::new();
             let mut edge_params = Vec::new();
