@@ -6,6 +6,11 @@
 //!
 //! * `stream_returned_by_sync_call`: a world-level `get: func() -> stream<u32>`.
 //! * `future_param_via_interface`: an interface function taking `future<u32>`.
+//! * `used_stream`, `used_twice_stream`, `used_record_with_stream`: the callee
+//!   imports the interface that defines the type (a WIT `use`), directly,
+//!   through a second interface, and as a record that contains the stream.
+//!   meld did not follow these types, so it fused the calls.
+//! * `used_scalar`: the control for those.
 //! * `scalar_returned_by_sync_call`: the same shape returning `u32`, the
 //!   control; it fuses and `run()` returns 42.
 
@@ -35,6 +40,9 @@ fn stream_or_future_across_a_fused_edge_is_refused() {
     for name in [
         "stream_returned_by_sync_call.wat",
         "future_param_via_interface.wat",
+        "used_stream.wat",
+        "used_twice_stream.wat",
+        "used_record_with_stream.wat",
     ] {
         let err = fuse(&fixture(name)).expect_err(name);
         assert!(err.to_string().contains("#666"), "{name}: {err}");
@@ -43,7 +51,13 @@ fn stream_or_future_across_a_fused_edge_is_refused() {
 
 #[test]
 fn scalar_across_a_fused_edge_still_fuses() {
-    let fused = fuse(&fixture("scalar_returned_by_sync_call.wat")).expect("no handle crosses");
+    for name in ["scalar_returned_by_sync_call.wat", "used_scalar.wat"] {
+        run_gives_42(name);
+    }
+}
+
+fn run_gives_42(name: &str) {
+    let fused = fuse(&fixture(name)).expect("no handle crosses");
     let engine = wasmtime::Engine::default();
     let module = wasmtime::Module::new(&engine, &fused).expect("compile");
     assert_eq!(module.imports().len(), 0, "the call must be wired");

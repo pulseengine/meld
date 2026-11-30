@@ -1,0 +1,146 @@
+;; api uses types.{r}, where record r { s: stream<u32> }: get: func() -> r
+;; Built with wit-component 0.263 and wasm-tools compose; custom sections stripped.
+(component
+  (type (;0;)
+    (instance
+      (type (;0;) (stream u32))
+      (type (;1;) (record (field "s" 0)))
+      (export (;2;) "r" (type (eq 1)))
+    )
+  )
+  (import "test:x/types" (instance (;0;) (type 0)))
+  (component (;0;)
+    (type (;0;)
+      (instance
+        (type (;0;) (stream u32))
+        (type (;1;) (record (field "s" 0)))
+        (export (;2;) "r" (type (eq 1)))
+      )
+    )
+    (import "test:x/types" (instance (;0;) (type 0)))
+    (alias export 0 "r" (type (;1;)))
+    (type (;2;)
+      (instance
+        (alias outer 1 1 (type (;0;)))
+        (export (;1;) "r" (type (eq 0)))
+        (type (;2;) (func (result 1)))
+        (export (;0;) "get" (func (type 2)))
+      )
+    )
+    (import "test:x/api" (instance (;1;) (type 2)))
+    (core module (;0;)
+      (type (;0;) (func (result i32)))
+      (type (;1;) (func (param i32)))
+      (import "test:x/api" "get" (func (;0;) (type 0) (result i32)))
+      (import "test:x/api" "[stream-drop-readable-0]get" (func (;1;) (type 1) (param i32)))
+      (memory (;0;) 1)
+      (export "memory" (memory 0))
+      (export "run" (func 2))
+      (func (;2;) (type 0) (result i32)
+        (local i32)
+        call 0
+        local.set 0
+        local.get 0
+        call 1
+        local.get 0
+      )
+    )
+    (alias export 1 "get" (func (;0;)))
+    (core func (;0;) (canon lower (func 0)))
+    (type (;3;) (stream u32))
+    (core func (;1;) (canon stream.drop-readable 3))
+    (core instance (;0;)
+      (export "get" (func 0))
+      (export "[stream-drop-readable-0]get" (func 1))
+    )
+    (core instance (;1;) (instantiate 0
+        (with "test:x/api" (instance 0))
+      )
+    )
+    (alias core export 1 "memory" (core memory (;0;)))
+    (type (;4;) (func (result u32)))
+    (alias core export 1 "run" (core func (;2;)))
+    (func (;1;) (type 4) (canon lift (core func 2)))
+    (export (;2;) "run" (func 1))
+  )
+  (component (;1;)
+    (type (;0;)
+      (instance
+        (type (;0;) (stream u32))
+        (type (;1;) (record (field "s" 0)))
+        (export (;2;) "r" (type (eq 1)))
+      )
+    )
+    (import "test:x/types" (instance (;0;) (type 0)))
+    (core module (;0;)
+      (type (;0;) (func (result i64)))
+      (type (;1;) (func (param i32)))
+      (type (;2;) (func (result i32)))
+      (import "[export]test:x/api" "[stream-new-0]get" (func (;0;) (type 0) (result i64)))
+      (import "[export]test:x/api" "[stream-drop-writable-0]get" (func (;1;) (type 1) (param i32)))
+      (memory (;0;) 1)
+      (export "memory" (memory 0))
+      (export "test:x/api#get" (func 2))
+      (func (;2;) (type 2) (result i32)
+        (local i64)
+        call 0
+        drop
+        call 0
+        local.set 0
+        local.get 0
+        i64.const 32
+        i64.shr_u
+        i32.wrap_i64
+        call 1
+        local.get 0
+        i32.wrap_i64
+      )
+    )
+    (alias export 0 "r" (type (;1;)))
+    (type (;2;) (stream u32))
+    (core func (;0;) (canon stream.new 2))
+    (core func (;1;) (canon stream.drop-writable 2))
+    (core instance (;0;)
+      (export "[stream-new-0]get" (func 0))
+      (export "[stream-drop-writable-0]get" (func 1))
+    )
+    (core instance (;1;) (instantiate 0
+        (with "[export]test:x/api" (instance 0))
+      )
+    )
+    (alias core export 1 "memory" (core memory (;0;)))
+    (type (;3;) (func (result 1)))
+    (alias core export 1 "test:x/api#get" (core func (;2;)))
+    (func (;0;) (type 3) (canon lift (core func 2)))
+    (component (;0;)
+      (type (;0;) (stream u32))
+      (type (;1;) (record (field "s" 0)))
+      (import "import-type-r" (type (;2;) (eq 1)))
+      (import "import-type-r0" (type (;3;) (eq 2)))
+      (type (;4;) (func (result 3)))
+      (import "import-func-get" (func (;0;) (type 4)))
+      (export (;5;) "r" (type 2))
+      (type (;6;) (func (result 5)))
+      (export (;1;) "get" (func 0) (func (type 6)))
+    )
+    (instance (;1;) (instantiate 0
+        (with "import-func-get" (func 0))
+        (with "import-type-r" (type 1))
+        (with "import-type-r0" (type 1))
+      )
+    )
+    (export (;2;) "test:x/api" (instance 1))
+  )
+  (instance (;1;) (instantiate 1
+      (with "test:x/types" (instance 0))
+    )
+  )
+  (alias export 1 "test:x/api" (instance (;2;)))
+  (instance (;3;) (instantiate 0
+      (with "test:x/api" (instance 2))
+      (with "test:x/types" (instance 0))
+    )
+  )
+  (alias export 3 "run" (func (;0;)))
+  (export (;1;) "run" (func 0))
+)

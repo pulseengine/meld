@@ -139,6 +139,52 @@ pub enum ComponentTypeDef {
     ExportAlias(u32),
 }
 
+/// #666: a `stream` or `future` found in a component type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct P3Handle {
+    /// The type's descriptor, such as `stream<Primitive(U32)>`. A type index
+    /// in it belongs to the scope that defines the type.
+    pub desc: String,
+    /// The type is the handle itself, not a type that contains one.
+    pub direct: bool,
+}
+
+impl P3Handle {
+    fn of_kind(kind: &ComponentTypeKind) -> Option<Self> {
+        let ComponentTypeKind::P3Async(desc) = kind else {
+            return None;
+        };
+        let desc = desc.trim();
+        (desc.starts_with("stream") || desc.starts_with("future")).then(|| P3Handle {
+            desc: desc.to_string(),
+            direct: true,
+        })
+    }
+}
+
+/// #666: the first `stream` or `future` in a value type, where `of_type`
+/// answers for the types it names by index.
+fn p3_handle_in(
+    ty: &ComponentValType,
+    of_type: &dyn Fn(u32) -> Option<P3Handle>,
+) -> Option<P3Handle> {
+    use ComponentValType as V;
+    let nested =
+        |t: &ComponentValType| p3_handle_in(t, of_type).map(|h| P3Handle { direct: false, ..h });
+    match ty {
+        V::Type(idx) => of_type(*idx),
+        V::List(inner) | V::Option(inner) | V::FixedSizeList(inner, _) => nested(inner),
+        V::Record(fields) => fields.iter().find_map(|(_, t)| nested(t)),
+        V::Variant(cases) => cases
+            .iter()
+            .filter_map(|(_, t)| t.as_ref())
+            .find_map(nested),
+        V::Tuple(items) => items.iter().find_map(nested),
+        V::Result { ok, err } => ok.iter().chain(err.iter()).find_map(|t| nested(t)),
+        V::Primitive(_) | V::String | V::Flags(_) | V::Own(_) | V::Borrow(_) => None,
+    }
+}
+
 /// A parsed WebAssembly component
 #[derive(Debug, Clone)]
 pub struct ParsedComponent {
@@ -178,6 +224,11 @@ pub struct ParsedComponent {
     /// 16-byte record was copied as 8 and the fused module returned wrong
     /// values without trapping. Capturing the exports here closes the hop.
     pub instance_type_exports: std::collections::HashMap<(u32, String), ComponentValType>,
+
+    /// #666: the exported types of an instance type that are or contain a
+    /// `stream` or `future`, keyed like `instance_type_exports`, which has no
+    /// entry for them.
+    pub instance_type_p3: std::collections::HashMap<(u32, String), P3Handle>,
 
     /// Component-level aliases (from `ComponentAliasSection`)
     pub component_aliases: Vec<ComponentAliasEntry>,
@@ -937,6 +988,7 @@ impl ComponentParser {
             canonical_functions: Vec::new(),
             sub_components: Vec::new(),
             instance_type_exports: std::collections::HashMap::new(),
+            instance_type_p3: Default::default(),
             component_aliases: Vec::new(),
             component_instances: Vec::new(),
             core_entity_order: Vec::new(),
@@ -1270,9 +1322,26 @@ impl ComponentParser {
                             // `component.types`.
                             let ty_idx = component.component_type_defs.len() as u32;
                             let mut local: Vec<Option<ComponentValType>> = Vec::new();
+                            // #666: the same index space, for streams and
+                            // futures. It must grow with every push to `local`.
+                            let mut local_p3: Vec<Option<P3Handle>> = Vec::new();
                             for decl in decls.iter() {
                                 match decl {
                                     wasmparser::InstanceTypeDeclaration::Type(t) => {
+                                        local_p3.push(match t {
+                                            wasmparser::ComponentType::Defined(dt) => {
+                                                let kind = convert_wp_defined_type(dt);
+                                                P3Handle::of_kind(&kind).or_else(|| match &kind {
+                                                    ComponentTypeKind::Defined(v) => {
+                                                        p3_handle_in(v, &|i| {
+                                                            local_p3.get(i as usize).cloned()?
+                                                        })
+                                                    }
+                                                    _ => None,
+                                                })
+                                            }
+                                            _ => None,
+                                        });
                                         let resolved = match t {
                                             wasmparser::ComponentType::Defined(dt) => {
                                                 match convert_wp_defined_type(dt) {
@@ -1309,6 +1378,20 @@ impl ComponentParser {
                                                 // `(sub resource)` — not a value type.
                                                 wasmparser::TypeBounds::SubResource => None,
                                             };
+                                            let p3 = match bounds {
+                                                wasmparser::TypeBounds::Eq(target) => local_p3
+                                                    .get(*target as usize)
+                                                    .cloned()
+                                                    .flatten(),
+                                                wasmparser::TypeBounds::SubResource => None,
+                                            };
+                                            if let Some(h) = &p3 {
+                                                component.instance_type_p3.insert(
+                                                    (ty_idx, plain_extern_name(name)?.to_string()),
+                                                    h.clone(),
+                                                );
+                                            }
+                                            local_p3.push(p3);
                                             if let Some(v) = &resolved {
                                                 component.instance_type_exports.insert(
                                                     (ty_idx, plain_extern_name(name)?.to_string()),
@@ -1335,6 +1418,16 @@ impl ComponentParser {
                                             }
                                         ) {
                                             local.push(None);
+                                            // A WIT `use` between imported
+                                            // interfaces is an outer alias.
+                                            local_p3.push(match a {
+                                                wasmparser::ComponentAlias::Outer {
+                                                    count: 1,
+                                                    index,
+                                                    ..
+                                                } => component.p3_handle_in_type(*index),
+                                                _ => None,
+                                            });
                                         }
                                     }
                                     wasmparser::InstanceTypeDeclaration::CoreType(_) => {}
@@ -1794,6 +1887,7 @@ impl ParsedComponent {
             canonical_functions: Vec::new(),
             sub_components: Vec::new(),
             instance_type_exports: std::collections::HashMap::new(),
+            instance_type_p3: Default::default(),
             component_aliases: Vec::new(),
             component_instances: Vec::new(),
             core_entity_order: Vec::new(),
@@ -2010,6 +2104,69 @@ impl ParsedComponent {
 
     pub fn get_type_definition(&self, type_idx: u32) -> Option<&ComponentType> {
         self.types.get(self.type_definition_offset(type_idx)?)
+    }
+
+    /// #666: the first `stream` or `future` that the value type `ty` is or
+    /// contains, following aliases, type imports, and types exported by an
+    /// imported instance (a WIT `use`).
+    pub fn p3_handle_in_valtype(&self, ty: &ComponentValType) -> Option<P3Handle> {
+        self.p3_handle_in_valtype_at(ty, 0)
+    }
+
+    /// [`Self::p3_handle_in_valtype`] for a type index. `None` for a function
+    /// or instance type.
+    pub fn p3_handle_in_type(&self, type_idx: u32) -> Option<P3Handle> {
+        self.p3_handle_in_type_at(type_idx, 0)
+    }
+
+    fn p3_handle_in_valtype_at(&self, ty: &ComponentValType, depth: u32) -> Option<P3Handle> {
+        p3_handle_in(ty, &|idx| self.p3_handle_in_type_at(idx, depth + 1))
+    }
+
+    fn p3_handle_in_type_at(&self, type_idx: u32, depth: u32) -> Option<P3Handle> {
+        // A type names only earlier types, so a valid chain is shorter.
+        if depth as usize > self.component_type_defs.len() {
+            return None;
+        }
+        match self.component_type_defs.get(type_idx as usize)? {
+            ComponentTypeDef::ExportAlias(target) => self.p3_handle_in_type_at(*target, depth + 1),
+            ComponentTypeDef::Defined => {
+                let kind = &self.get_type_definition(type_idx)?.kind;
+                P3Handle::of_kind(kind).or_else(|| match kind {
+                    ComponentTypeKind::Defined(v) => self.p3_handle_in_valtype_at(v, depth + 1),
+                    _ => None,
+                })
+            }
+            ComponentTypeDef::Import(import_idx) => match self.imports.get(*import_idx)?.ty {
+                wasmparser::ComponentTypeRef::Type(wasmparser::TypeBounds::Eq(target)) => {
+                    self.p3_handle_in_type_at(target, depth + 1)
+                }
+                _ => None,
+            },
+            ComponentTypeDef::InstanceExportAlias(alias_idx) => {
+                let ComponentAliasEntry::InstanceExport {
+                    instance_index,
+                    name,
+                    ..
+                } = self.component_aliases.get(*alias_idx)?
+                else {
+                    return None;
+                };
+                let ComponentInstanceDef::Import(import_idx) =
+                    self.component_instance_defs.get(*instance_index as usize)?
+                else {
+                    return None;
+                };
+                let wasmparser::ComponentTypeRef::Instance(instance_type) =
+                    self.imports.get(*import_idx)?.ty
+                else {
+                    return None;
+                };
+                self.instance_type_p3
+                    .get(&(instance_type, name.clone()))
+                    .cloned()
+            }
+        }
     }
 
     /// #662: the element type of the `stream<T>` / `future<T>` component type
@@ -5377,6 +5534,7 @@ mod tests {
             canonical_functions: vec![],
             sub_components: vec![],
             instance_type_exports: Default::default(),
+            instance_type_p3: Default::default(),
             component_aliases: vec![],
             component_instances: vec![],
             core_entity_order: vec![],
@@ -7084,6 +7242,7 @@ mod tests {
             canonical_functions: vec![],
             sub_components: vec![],
             instance_type_exports: Default::default(),
+            instance_type_p3: Default::default(),
             component_aliases: vec![],
             component_instances: vec![],
             core_entity_order: vec![],

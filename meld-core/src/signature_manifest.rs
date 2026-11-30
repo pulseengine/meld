@@ -767,6 +767,7 @@ mod tests {
             canonical_functions: Vec::new(),
             sub_components: Vec::new(),
             instance_type_exports: Default::default(),
+            instance_type_p3: Default::default(),
             component_aliases: Vec::new(),
             component_instances: Vec::new(),
             core_entity_order: Vec::new(),
