@@ -3852,6 +3852,52 @@ impl ParsedComponent {
         }
     }
 
+    /// Whether a value of type `ty` holds no pointer (`string`, `list`) and no
+    /// handle (`own`, `borrow`, `stream`, `future`) at any depth (#692).
+    ///
+    /// Fails closed: a type that cannot be resolved to a value type returns
+    /// `false`. That also covers nested `stream`, `future` and `map` types,
+    /// which are not value types here. `!type_contains_pointers(ty) &&
+    /// !type_contains_resources(ty)` is NOT equivalent: both return `false`
+    /// for those types, so together they would accept them. There is no
+    /// wildcard arm, so a new variant has to be classified here.
+    ///
+    /// - `true` does not mean that copying the bytes matches the Canonical
+    ///   ABI, which also validates or normalises some values (`char`, `bool`,
+    ///   variant discriminants).
+    /// - `error-context` is a handle, but the parser represents it as `u32`,
+    ///   so it cannot be told apart here. Validation refuses it today; its
+    ///   representation must change before it is accepted.
+    pub fn is_free_of_pointers_and_handles(&self, ty: &ComponentValType) -> bool {
+        match ty {
+            ComponentValType::Primitive(_) | ComponentValType::Flags(_) => true,
+            ComponentValType::String
+            | ComponentValType::List(_)
+            | ComponentValType::Own(_)
+            | ComponentValType::Borrow(_) => false,
+            ComponentValType::FixedSizeList(inner, _) | ComponentValType::Option(inner) => {
+                self.is_free_of_pointers_and_handles(inner)
+            }
+            ComponentValType::Record(fields) => fields
+                .iter()
+                .all(|(_, t)| self.is_free_of_pointers_and_handles(t)),
+            ComponentValType::Tuple(elems) => elems
+                .iter()
+                .all(|t| self.is_free_of_pointers_and_handles(t)),
+            ComponentValType::Variant(cases) => cases.iter().all(|(_, t)| {
+                t.as_ref()
+                    .is_none_or(|t| self.is_free_of_pointers_and_handles(t))
+            }),
+            ComponentValType::Result { ok, err } => [ok, err].into_iter().all(|t| {
+                t.as_ref()
+                    .is_none_or(|t| self.is_free_of_pointers_and_handles(t))
+            }),
+            ComponentValType::Type(idx) => self
+                .resolve_defined_val_type(*idx)
+                .is_some_and(|inner| self.is_free_of_pointers_and_handles(&inner)),
+        }
+    }
+
     /// Count the number of flat core wasm values a component type flattens to.
     pub fn flat_count(&self, ty: &ComponentValType) -> u32 {
         match ty {
@@ -7473,12 +7519,135 @@ mod sizing_seam_tests {
     }
 }
 
+/// #692: [`ParsedComponent::is_free_of_pointers_and_handles`].
 #[cfg(test)]
-mod outer_alias_tests {
+mod pointer_and_handle_free_tests {
     use super::*;
 
+    const U32: ComponentValType = ComponentValType::Primitive(PrimitiveValType::U32);
+
+    /// `inner` in every container that stores its payload inline. `list` is
+    /// left out: it is a pointer whatever it holds.
+    fn inline_containers(inner: &ComponentValType) -> Vec<ComponentValType> {
+        use ComponentValType as V;
+        let boxed = || Box::new(inner.clone());
+        vec![
+            V::FixedSizeList(boxed(), 4),
+            V::Option(boxed()),
+            V::Record(vec![("a".into(), U32), ("b".into(), inner.clone())]),
+            V::Tuple(vec![U32, inner.clone()]),
+            V::Variant(vec![("a".into(), None), ("b".into(), Some(inner.clone()))]),
+            V::Result {
+                ok: Some(boxed()),
+                err: None,
+            },
+            V::Result {
+                ok: None,
+                err: Some(boxed()),
+            },
+        ]
+    }
+
+    #[test]
+    fn a_pointer_handle_or_unresolvable_type_is_found_in_every_container() {
+        use ComponentValType as V;
+        let c = ParsedComponent::empty();
+        for bad in [
+            V::String,
+            V::List(Box::new(U32)),
+            V::Own(0),
+            V::Borrow(0),
+            V::Type(9999),
+        ] {
+            assert!(!c.is_free_of_pointers_and_handles(&bad), "{bad:?}");
+            for outer in inline_containers(&bad) {
+                assert!(!c.is_free_of_pointers_and_handles(&outer), "{outer:?}");
+                for outermost in inline_containers(&outer) {
+                    assert!(
+                        !c.is_free_of_pointers_and_handles(&outermost),
+                        "{outermost:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The mirror: without it, always returning `false` would pass.
+    #[test]
+    fn plain_data_is_accepted_in_every_container_and_is_sizeable() {
+        use ComponentValType as V;
+        let c = ParsedComponent::empty();
+        for good in [
+            U32,
+            V::Primitive(PrimitiveValType::F64),
+            V::Flags(vec!["a".into()]),
+            V::Variant(vec![("a".into(), None), ("b".into(), None)]),
+            V::Result {
+                ok: None,
+                err: None,
+            },
+        ] {
+            for ty in std::iter::once(good.clone()).chain(inline_containers(&good)) {
+                assert!(c.is_free_of_pointers_and_handles(&ty), "{ty:?}");
+                assert!(c.can_size_exactly(&ty), "{ty:?}");
+            }
+        }
+    }
+
+    /// Element types as the parser captures them. The last `stream` or
+    /// `future` type that `decls` defines is the one under test.
+    fn element_is_free(decls: &str) -> bool {
+        let bytes = wat::parse_str(format!("(component (core module) {decls})")).unwrap();
+        let comp = ComponentParser::new()
+            .parse(&bytes)
+            .expect("component parses");
+        let last = *comp.p3_elements.keys().max().expect("a typed element");
+        comp.is_free_of_pointers_and_handles(&comp.p3_elements[&last])
+    }
+
+    #[test]
+    fn parsed_stream_and_future_elements_are_classified() {
+        for decls in [
+            "(type (stream u8))",
+            "(type (future f64))",
+            r#"(type $r (record (field "a" u32) (field "b" f64))) (type (stream $r))"#,
+            r#"(type $e (enum "x" "y")) (type $o (option $e)) (type (future $o))"#,
+        ] {
+            assert!(element_is_free(decls), "{decls}");
+        }
+        for decls in [
+            "(type (stream string))",
+            "(type $l (list u8)) (type (future $l))",
+            r#"(type $r (record (field "a" u32) (field "b" string))) (type (stream $r))"#,
+            "(type $r (resource (rep i32))) (type $o (own $r)) (type (stream $o))",
+            "(type $s (stream u8)) (type (stream $s))",
+            "(type $f (future)) (type (stream $f))",
+            "(type $s (stream u8)) (type $o (option $s)) (type (future $o))",
+        ] {
+            assert!(!element_is_free(decls), "{decls}");
+        }
+    }
+
+    /// A type reached through an imported instance, as a WIT `use` compiles to.
+    #[test]
+    fn elements_aliased_from_an_imported_instance_are_classified() {
+        let with_field = |decl: &str, ty: &str| {
+            element_is_free(&format!(
+                r#"(import "t:t/types" (instance $i
+                     {decl}
+                     (type $r (record (field "a" {ty})))
+                     (export "r" (type (eq $r)))))
+                   (alias export $i "r" (type $r))
+                   (type (stream $r))"#
+            ))
+        };
+        assert!(with_field("", "u32"));
+        assert!(!with_field("", "string"));
+        assert!(!with_field("(type $s (stream u8))", "$s"));
+    }
+
     /// An outer type alias takes a type index. When it got no slot, `$x` below
-    /// resolved to `$u`, sized at 4 bytes instead of 8.
+    /// resolved to `$u`: accepted here, and sized at 4 bytes instead of 8.
     #[test]
     fn an_outer_type_alias_keeps_its_type_index() {
         let nested = |stream: &str| {
@@ -7497,13 +7666,29 @@ mod outer_alias_tests {
             let element = sub.p3_elements.values().next().unwrap().clone();
             (sub, element)
         };
-        // The alias itself is unknown, so it is not sizeable.
+        // The alias itself is unknown, so it is rejected and not sizeable.
         let (c, x) = nested("$x");
+        assert!(!c.is_free_of_pointers_and_handles(&x));
         assert!(!c.can_size_exactly(&x));
         // Types defined after it resolve to themselves.
         let (c, u) = nested("$u");
+        assert!(c.is_free_of_pointers_and_handles(&u));
         assert_eq!(c.canonical_abi_element_size(&u), 4);
         let (c, v) = nested("$v");
+        assert!(!c.is_free_of_pointers_and_handles(&v));
         assert_eq!(c.canonical_abi_element_size(&v), 8);
+    }
+
+    /// Tripwire: the parser represents `error-context`, a handle, as `u32`,
+    /// which the check accepts. If this starts to parse, give `error-context`
+    /// its own representation and reject it in the check.
+    #[test]
+    fn an_error_context_element_is_refused_at_parse() {
+        let bytes =
+            wat::parse_str("(component (core module) (type (stream error-context)))").unwrap();
+        let err = ComponentParser::new()
+            .parse(&bytes)
+            .expect_err("error-context must be refused until it is a handle here");
+        assert!(err.to_string().contains("error-context"), "{err}");
     }
 }
