@@ -173,6 +173,23 @@ fn an_outer_type_alias_is_refused_when_a_component_has_streams() {
     fuse_shared(&[through_outer_alias("u32")]).expect("no component has a stream or future");
 }
 
+/// No component defines a stream at its top level or uses a stream built-in:
+/// the only stream type is inside a nested instance type. The
+/// control has a `u32` there, so the refusal is about the stream, not the
+/// nesting.
+#[test]
+fn a_stream_type_only_in_a_nested_instance_type_counts() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/issue_666/nested_instance_type_stream.wat");
+    let wat = std::fs::read_to_string(path).expect("tracked fixture");
+    let err = fuse_shared(&[wat::parse_str(&wat).expect("parses")]).expect_err("a stream crosses");
+    assert!(err.to_string().contains("cannot resolve"), "{err}");
+
+    let control = wat.replace("(type $s (stream u32))", "(type $s u32)");
+    assert_ne!(control, wat);
+    fuse_shared(&[wat::parse_str(&control).expect("parses")]).expect("no stream");
+}
+
 /// Each `export` of a type makes an alias of the one before. meld followed
 /// them by recursion and overflowed the stack.
 #[test]
