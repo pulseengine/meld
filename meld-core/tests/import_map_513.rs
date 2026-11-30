@@ -406,3 +406,77 @@ fn shared_memory_reports_the_single_memory() {
     };
     assert!((r.func as usize) >= core.func_imports.len());
 }
+
+/// #691: `waitable-set.wait` and `waitable-set.poll` name their memory as a
+/// bare field, not in canonical options. Each writes its event record there,
+/// so the map must report that memory, not `null`. Two core modules own a
+/// memory and the built-ins name the second, so the component's first memory
+/// (a per-component default) is the wrong answer.
+const WAITABLE_SET_NAMES_A_MEMORY: &str = r#"
+(component
+  (core module $B (memory (export "bmem") 1))
+  (core module $M (memory (export "mem") 1))
+  (core instance $bi (instantiate $B))
+  (core instance $mi (instantiate $M))
+  (alias core export $mi "mem" (core memory $mem))
+  (core func $tr (canon task.return))
+  (core func $poll (canon waitable-set.poll (memory $mem)))
+  (core func $wait (canon waitable-set.wait (memory $mem)))
+  (core module $Main
+    (import "b" "bmem" (memory 1))
+    (import "[export]$root" "[task-return]run" (func $tr))
+    (import "$root" "[waitable-set-poll]" (func $poll (param i32 i32) (result i32)))
+    (import "$root" "[waitable-set-wait]" (func $wait (param i32 i32) (result i32)))
+    (func (export "[async-lift]run") (result i32)
+      (call $tr)
+      (i32.const 0))
+    (func (export "[callback][async-lift]run") (param i32 i32 i32) (result i32)
+      (drop (call $poll (local.get 1) (i32.const 16)))
+      (drop (call $wait (local.get 1) (i32.const 16)))
+      (i32.const 0)))
+  (core instance $main (instantiate $Main
+    (with "b" (instance $bi))
+    (with "[export]$root" (instance (export "[task-return]run" (func $tr))))
+    (with "$root" (instance
+      (export "[waitable-set-poll]" (func $poll))
+      (export "[waitable-set-wait]" (func $wait))))))
+  (type $t (func async))
+  (func (export "run") (type $t)
+    (canon lift (core func $main "[async-lift]run") async
+      (callback (core func $main "[callback][async-lift]run"))))
+)
+"#;
+
+// rivet: verifies SWV-117
+#[test]
+fn waitable_set_wait_and_poll_report_the_memory_they_name() {
+    let bytes = wat::parse_str(WAITABLE_SET_NAMES_A_MEMORY).expect("wat parses");
+    let (out, map) = fuse_core(&[("c", bytes)], MemoryStrategy::MultiMemory);
+    let core = inspect(&out);
+    assert_eq!(core.memories, 2, "{:?}", core.exports);
+    for name in ["[waitable-set-poll]", "[waitable-set-wait]"] {
+        let e = map
+            .iter()
+            .find(|e| e.name == name)
+            .unwrap_or_else(|| panic!("no {name} in {map:?}"));
+        let LowerOption::Present(m) = &e.memory else {
+            panic!("{name}: {:?}", e.memory)
+        };
+        // `$M` is the second core module with a memory.
+        assert_eq!(m.index, 1, "{name}");
+        assert_eq!(
+            export(&core, m.export.as_ref().unwrap(), ExternalKind::Memory),
+            Some(m.index),
+            "{name}"
+        );
+        // Neither built-in allocates or carries strings.
+        assert_eq!(e.realloc, LowerOption::Absent, "{name}");
+        assert_eq!(e.encoding, LowerOption::Absent, "{name}");
+    }
+    // `task.return` without options names no memory: still `null`.
+    let tr = map
+        .iter()
+        .find(|e| e.name.starts_with("[task-return]"))
+        .unwrap();
+    assert_eq!(tr.memory, LowerOption::Absent);
+}

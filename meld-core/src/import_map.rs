@@ -253,6 +253,13 @@ fn builtin_entry(
     let Some(builtin) = crate::resolver::core_builtin_entry(owner, core_func) else {
         return;
     };
+    // `waitable-set.wait` and `waitable-set.poll` name their memory as a bare
+    // field, not in canonical options: they write the event record into it
+    // (#691).
+    let bare_memory = match builtin {
+        E::WaitableSetWait { memory, .. } | E::WaitableSetPoll { memory, .. } => Some(*memory),
+        _ => None,
+    };
     let (ty, options, async_) = match builtin {
         E::StreamRead { ty, options }
         | E::StreamWrite { ty, options }
@@ -299,31 +306,33 @@ fn builtin_entry(
         entry.encoding = LowerOption::Unknown(why);
         return;
     }
+    let memory = |m: u32| match crate::component_wrap::resolve_source_memory(
+        owner,
+        components,
+        merged,
+        view.memory_count,
+        m,
+    ) {
+        Ok(index) => LowerOption::Present(MemoryRef {
+            index,
+            export: view
+                .memory_exports
+                .iter()
+                .find(|(_, i)| *i == index)
+                .map(|(n, _)| n.clone()),
+        }),
+        Err(e) => LowerOption::Unknown(e.to_string()),
+    };
     let Some(options) = options else {
-        // No canonical options: it cannot touch a memory, allocate or carry
-        // strings, so `null` is the true answer.
+        // No canonical options: it cannot allocate or carry strings, so
+        // realloc and encoding stay `null`. Its memory is `null` too, unless it
+        // names one as a bare field.
+        if let Some(m) = bare_memory {
+            entry.memory = memory(m);
+        }
         return;
     };
-    entry.memory = match options.memory {
-        None => LowerOption::Absent,
-        Some(m) => match crate::component_wrap::resolve_source_memory(
-            owner,
-            components,
-            merged,
-            view.memory_count,
-            m,
-        ) {
-            Ok(index) => LowerOption::Present(MemoryRef {
-                index,
-                export: view
-                    .memory_exports
-                    .iter()
-                    .find(|(_, i)| *i == index)
-                    .map(|(n, _)| n.clone()),
-            }),
-            Err(e) => LowerOption::Unknown(e.to_string()),
-        },
-    };
+    entry.memory = options.memory.map_or(LowerOption::Absent, memory);
     entry.realloc = match options.realloc {
         None => LowerOption::Absent,
         Some(r) => {
