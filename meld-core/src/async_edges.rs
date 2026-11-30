@@ -37,9 +37,13 @@
 //!
 //! A name is a uleb32 byte length followed by UTF-8.
 //!
-//! An edge carries primitives, UTF-8 strings and lists of primitives, at most
-//! four flat parameter values (so both sides pass them flat) and at most one
-//! result. A string or list is copied: the start adapter allocates in the
+//! An edge carries primitives, UTF-8 strings, lists of primitives and, as
+//! parameters, borrows of resources the callee defines (a method's `self`). It
+//! has at most four flat parameter values (so both sides pass them flat) and
+//! at most one result. For a borrow, the start adapter calls the callee's
+//! `resource.rep` on the caller's handle and passes the representation on, as
+//! a sync adapter does. It drops and lends nothing: the runtime must keep the
+//! handle valid until the callee returns. A string or list is copied: the start adapter allocates in the
 //! callee's memory with the callee's realloc and copies the bytes there; the
 //! return adapter allocates in the caller's memory with the caller's realloc,
 //! copies, and writes `(ptr, len)` at retptr. The resolver refuses every other
@@ -329,18 +333,53 @@ fn emit_one(
         None
     };
 
+    // The callee's own `resource.rep` for each borrow. A component's imports
+    // carry its index; a `$N` suffix only keeps the emitted names apart.
+    let mut reps = Vec::new();
+    for (module, field) in &edge.borrow_reps {
+        let found: Vec<u32> = func_imports
+            .iter()
+            .enumerate()
+            .filter(|(_, (m, f, c, _))| {
+                *c == Some(site.to_component)
+                    && m == module
+                    && merger::strip_dollar_suffix(f) == field
+            })
+            .map(|(i, _)| i as u32)
+            .collect();
+        let [rep] = found[..] else {
+            return Err(refuse(format!(
+                "the callee's `{module}` `{field}` must be exactly one of the fused \
+                 module's imports, but {} match",
+                found.len()
+            )));
+        };
+        reps.push(rep);
+    }
+
     // Start adapter: params (strings and lists copied into the callee's
-    // memory with the callee's realloc) -> [async-lift] -> the packed i32,
-    // unchanged.
+    // memory with the callee's realloc, borrowed handles replaced by their
+    // representation) -> [async-lift] -> the packed i32, unchanged.
     let start_ty = merger::Merger::find_or_add_type(&mut merged.types, &params, &[ValType::I32]);
     let n_copies = edge.params.iter().filter(|v| is_bytes(v)).count() as u32;
     let mut start = Function::new([(n_copies, ValType::I32)]);
     let mut slot = 0u32;
     let mut scratch = params.len() as u32;
     let mut args: Vec<u32> = Vec::new();
+    let mut reps = reps.into_iter();
     for v in &edge.params {
         match *v {
             EdgeValue::Prim(_) => {
+                args.push(slot);
+                slot += 1;
+            }
+            EdgeValue::Borrow => {
+                let rep = reps
+                    .next()
+                    .ok_or_else(|| refuse("a borrow has no `resource.rep`".into()))?;
+                start.instruction(&Instruction::LocalGet(slot));
+                start.instruction(&Instruction::Call(rep));
+                start.instruction(&Instruction::LocalSet(slot));
                 args.push(slot);
                 slot += 1;
             }
@@ -389,6 +428,9 @@ fn emit_one(
     let mut ret = Function::new([(u32::from(result_copy), ValType::I32)]);
     match edge.result {
         None => {}
+        Some(EdgeValue::Borrow) => {
+            return Err(refuse("a result cannot be a borrow".into()));
+        }
         Some(EdgeValue::Prim(p)) => {
             let memory = caller_mem.expect("resolved for retptr");
             ret.instruction(&Instruction::LocalGet(0));
@@ -453,6 +495,7 @@ fn emit_one(
 fn flat_of(v: EdgeValue) -> Vec<ValType> {
     match v {
         EdgeValue::Prim(p) => vec![flat(p)],
+        EdgeValue::Borrow => vec![ValType::I32],
         EdgeValue::Bytes { .. } => vec![ValType::I32, ValType::I32],
     }
 }

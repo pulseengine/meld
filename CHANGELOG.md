@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- An async edge carries a `borrow` of a resource the callee defines, such as a method's `self`, as a parameter (#548, ADR-10 step 3). The start adapter calls the callee's own `resource.rep` on the caller's handle and passes the representation on, as sync adapters do. The `pulseengine:async-edges` layout does not change. The adapter drops and lends nothing, so the runtime must keep the handle valid until the callee returns. meld finds the import by the parameter's exact resource type, the callee's interface and the owning component; it refuses the edge if that does not give exactly one import. Owned resources, resources the callee does not define, and components that may use handle tables meld generates for re-exported resources are still refused. `meld-core/tests/async_edge_borrow_548.rs` runs a method with two borrows next to a second resource of the same name: `run()` gives 10071013, as it does unfused.
+
 ### Fixed
 
 - `--component` output lifts a bare (world-level) export with the `memory`, string encoding and `realloc` its source lift names (#486). The bare-export path added `memory` only with a post-return and never `realloc`, so an export taking a string or list was lifted with no options; meld refused its own output with "canonical option `memory` is required". The interface and bare paths now share one realloc resolver.

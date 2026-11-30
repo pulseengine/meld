@@ -74,6 +74,9 @@ pub struct AsyncEdge {
     /// (`MAX_FLAT_ASYNC_PARAMS`), so the caller and the callee both pass
     /// them flat.
     pub params: Vec<EdgeValue>,
+    /// For each [`EdgeValue::Borrow`] in `params`, in order: the callee's
+    /// `[resource-rep]` core import as `(module, field)`.
+    pub borrow_reps: Vec<(String, String)>,
     /// The function's result: none or one value.
     pub result: Option<EdgeValue>,
     /// The callee lift's `memory` option (component core memory index).
@@ -91,13 +94,17 @@ pub enum EdgeValue {
     /// `len * elem_size` bytes are copied into the receiving component's
     /// memory.
     Bytes { elem_size: u32, align: u32 },
+    /// Parameters only: a `borrow` of a resource the callee defines, such as
+    /// a method's `self`. The caller passes its handle; the callee's core
+    /// function takes the representation.
+    Borrow,
 }
 
 impl EdgeValue {
     /// Flat core values this takes.
     pub fn flat_count(self) -> usize {
         match self {
-            EdgeValue::Prim(_) => 1,
+            EdgeValue::Prim(_) | EdgeValue::Borrow => 1,
             EdgeValue::Bytes { .. } => 2,
         }
     }
@@ -158,6 +165,48 @@ impl EdgeValue {
         }
         None
     }
+}
+
+/// The resource type a `borrow` value type names, following the component's
+/// own type definitions; `None` for any other type. A type from an imported
+/// instance is not followed: a resource index in it would not be one of
+/// `component`'s type indices.
+fn borrowed_resource<'a>(
+    component: &'a ParsedComponent,
+    mut ty: &'a crate::parser::ComponentValType,
+) -> Option<u32> {
+    use crate::parser::ComponentValType as V;
+    // Bounded: an alias chain longer than the type table is malformed.
+    for _ in 0..=component.types.len() {
+        match ty {
+            V::Borrow(resource) => return Some(*resource),
+            V::Type(idx) => match &component.get_type_definition(*idx)?.kind {
+                ComponentTypeKind::Defined(d) => ty = d,
+                _ => return None,
+            },
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// The `[resource-rep]` core import, as `(module, field)`, of a resource type
+/// that `component` defines itself.
+///
+/// `None` unless the type index leads to a type definition of `component`
+/// (only a resource type can be borrowed, so that is the resource) and its
+/// `resource.rep` or `resource.new` is known for exactly that type. Unlike
+/// [`resolve_resource_positions`], nothing falls back to a name or to another
+/// resource: the wrong `resource.rep` would be a silent wrong result.
+fn defined_resource_rep(component: &ParsedComponent, resource: u32) -> Option<(String, String)> {
+    let definition = component.get_type_definition(resource)?;
+    if !matches!(definition.kind, ComponentTypeKind::Other) {
+        return None;
+    }
+    build_resource_type_to_import(component)
+        .get_by_type_id(resource, "[resource-rep]")
+        .filter(|(_, field)| field.starts_with("[resource-rep]"))
+        .cloned()
 }
 
 /// An import that couldn't be resolved within the component set
@@ -3469,7 +3518,46 @@ impl Resolver {
                 return Err(refuse("the callee's function type could not be resolved"));
             };
             let classify = |v: &ComponentValType| EdgeValue::classify(callee, v);
-            let params: Option<Vec<_>> = params.iter().map(|(_, v)| classify(v)).collect();
+            let mut borrow_reps = Vec::new();
+            let mut edge_params = Vec::new();
+            for (_, v) in params {
+                let Some(resource) = borrowed_resource(callee, v) else {
+                    edge_params.push(classify(v));
+                    continue;
+                };
+                let in_handle_table = |c: usize| {
+                    graph.reexporter_components.contains(&c)
+                        || graph.reexporter_resources.iter().any(|(o, _, _)| *o == c)
+                };
+                if in_handle_table(site.from_component) || in_handle_table(site.to_component) {
+                    return Err(refuse(
+                        "it borrows a resource, and one side re-exports resources or shares \
+                         them with a component that does, so its handles may be in a table \
+                         meld generates; an async edge does not convert those yet",
+                    ));
+                }
+                if site
+                    .requirements
+                    .resource_params
+                    .iter()
+                    .any(|op| op.caller_already_converted)
+                {
+                    return Err(refuse(
+                        "it borrows a resource that the caller may already hold as a \
+                         representation instead of a handle, which an async edge does not \
+                         tell apart yet",
+                    ));
+                }
+                borrow_reps.push(defined_resource_rep(callee, resource).ok_or_else(|| {
+                    refuse(
+                        "it borrows a resource that the callee does not define, or whose \
+                         `resource.rep` meld could not identify; an async edge carries only \
+                         a borrow of a resource the callee defines",
+                    )
+                })?);
+                edge_params.push(Some(EdgeValue::Borrow));
+            }
+            let params: Option<Vec<_>> = edge_params.into_iter().collect();
             let result = match results.as_slice() {
                 [] => Some(None),
                 [(_, v)] => classify(v).map(Some),
@@ -3477,10 +3565,11 @@ impl Resolver {
             };
             let (Some(params), Some(result)) = (params, result) else {
                 return Err(refuse(
-                    "meld carries primitives, UTF-8 strings and lists of primitives, and at \
-                     most one result, on an async edge so far; records, variants, nested \
-                     lists, resources and other types need copy adapters that are not \
-                     implemented yet",
+                    "meld carries primitives, UTF-8 strings, lists of primitives and \
+                     borrows of the callee's own resources (parameters only), and at most \
+                     one result, on an async edge so far; records, variants, nested lists, \
+                     owned resources and other types need adapters that are not implemented \
+                     yet",
                 ));
             };
             if params.iter().map(|p| p.flat_count()).sum::<usize>() > 4 {
@@ -3524,6 +3613,7 @@ impl Resolver {
                 lower_core_func: lower,
                 callback: (cb_mod, cb_idx),
                 params,
+                borrow_reps,
                 result,
                 callee_memory: options.memory,
                 callee_realloc: options.realloc,
