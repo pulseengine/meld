@@ -2938,6 +2938,20 @@ impl Resolver {
         components: &[ParsedComponent],
         graph: &DependencyGraph,
     ) -> Result<()> {
+        let any_p3 = components.iter().any(|c| c.mentions_stream_or_future());
+        // A type meld cannot resolve may hide a stream or future. It cannot
+        // when no component has any.
+        let check_unknown = |site: &AdapterSite, what: &str| {
+            if !any_p3 {
+                return Ok(());
+            }
+            Err(Error::UnsupportedFeature(format!(
+                "component {} calls `{}` in component {} (core export `{}`), and meld cannot \
+                 resolve {what}, so it cannot tell whether a stream or future crosses. Some \
+                 of these components use streams or futures, so meld refuses the call (#666)",
+                site.from_component, site.import_name, site.to_component, site.export_name
+            )))
+        };
         let mut per_component: HashMap<usize, HashMap<(usize, u32), Vec<u32>>> = HashMap::new();
         for site in &graph.adapter_sites {
             if site.from_component == site.to_component {
@@ -2971,26 +2985,48 @@ impl Resolver {
             let Some(types) = lift_types.get(&(site.to_module, site.export_func_idx)) else {
                 continue;
             };
-            let handle =
-                types
+            if component.has_outer_type_alias() {
+                check_unknown(
+                    site,
+                    "its type, because an outer type alias in the callee shifts meld's type \
+                     numbering",
+                )?;
+            }
+            for t in types {
+                let Some(ComponentTypeKind::Function { params, results }) =
+                    component.get_type_definition(*t).map(|t| &t.kind)
+                else {
+                    check_unknown(site, "its function type")?;
+                    continue;
+                };
+                for value in params
                     .iter()
-                    .find_map(|t| match &component.get_type_definition(*t)?.kind {
-                        ComponentTypeKind::Function { params, results } => params
-                            .iter()
-                            .map(|(_, v)| v)
-                            .chain(results.iter().map(|(_, v)| v))
-                            .find_map(|v| component.p3_handle_in_valtype(v)),
-                        _ => None,
-                    });
-            if let Some(crate::parser::P3Handle { desc, .. }) = handle {
-                return Err(Error::UnsupportedFeature(format!(
-                    "component {} calls `{}` in component {} (core export `{}`), and its \
-                     signature carries a `{desc}` handle. The Canonical ABI moves that handle \
-                     into the receiving instance's table under a new index; a fused call would \
-                     pass the sender's index raw. meld cannot fuse stream or future values \
-                     across components until ADR-10 step 6 (#666)",
-                    site.from_component, site.import_name, site.to_component, site.export_name
-                )));
+                    .map(|(_, v)| v)
+                    .chain(results.iter().map(|(_, v)| v))
+                {
+                    match component.p3_search_valtype(value) {
+                        crate::parser::P3Search::Found(crate::parser::P3Handle {
+                            desc, ..
+                        }) => {
+                            return Err(Error::UnsupportedFeature(format!(
+                                "component {} calls `{}` in component {} (core export `{}`), \
+                                 and its signature carries a `{desc}` handle. The Canonical \
+                                 ABI moves that handle into the receiving instance's table \
+                                 under a new index; a fused call would pass the sender's index \
+                                 raw. meld cannot fuse stream or future values across \
+                                 components until ADR-10 step 6 (#666)",
+                                site.from_component,
+                                site.import_name,
+                                site.to_component,
+                                site.export_name
+                            )));
+                        }
+                        crate::parser::P3Search::Absent => {}
+                        crate::parser::P3Search::Unknown => {
+                            check_unknown(site, "the type of a parameter or result")?;
+                        }
+                    }
+                }
             }
         }
         Ok(())
