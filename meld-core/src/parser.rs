@@ -123,8 +123,8 @@ pub enum ComponentInstanceDef {
 /// Records what created each component-level type index.
 ///
 /// The component type index space is populated by `ComponentTypeSection` entries,
-/// imports with `Type` type refs, and `ComponentAlias::InstanceExport { kind: Type }`
-/// entries. Tracked in binary section order so the resolver can trace
+/// imports with `Type` type refs, type exports, and `InstanceExport` and `Outer`
+/// aliases of kind `Type`. Tracked in binary section order so the resolver can trace
 /// `ResourceDrop { resource: T }` back to a WASI import name.
 #[derive(Debug, Clone)]
 pub enum ComponentTypeDef {
@@ -137,6 +137,11 @@ pub enum ComponentTypeDef {
     /// A type created by a component export with a type annotation `(type (eq N))`.
     /// The u32 is the target type index that this type equals.
     ExportAlias(u32),
+    /// An `Outer { kind: Type }` alias. Index into `component_aliases`. It takes
+    /// a type index, so it needs a slot here, but its target is not resolved:
+    /// it is in an enclosing component's index space (or this one's, for
+    /// count 0).
+    OuterAlias(usize),
 }
 
 /// #666: a `stream` or `future` found in a component type.
@@ -1588,6 +1593,16 @@ impl ComponentParser {
                                     .component_type_defs
                                     .push(ComponentTypeDef::InstanceExportAlias(alias_idx));
                             }
+                            // Without a slot, every later type index in this
+                            // component would name the wrong type.
+                            ComponentAliasEntry::Outer {
+                                kind: OuterAliasKind::Type,
+                                ..
+                            } => {
+                                component
+                                    .component_type_defs
+                                    .push(ComponentTypeDef::OuterAlias(alias_idx));
+                            }
                             _ => {}
                         }
                         component.component_aliases.push(entry);
@@ -2137,6 +2152,7 @@ impl ParsedComponent {
                     }
                     _ => return None,
                 },
+                ComponentTypeDef::OuterAlias(_) => return None,
             }
         }
         None
@@ -7735,5 +7751,40 @@ mod sizing_seam_tests {
                 variant_name(&ty)
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod outer_alias_tests {
+    use super::*;
+
+    /// An outer type alias takes a type index. When it got no slot, `$x` below
+    /// resolved to `$u`, sized at 4 bytes instead of 8.
+    #[test]
+    fn an_outer_type_alias_keeps_its_type_index() {
+        let nested = |stream: &str| {
+            let bytes = wat::parse_str(format!(
+                r#"(component (core module)
+                     (type $s (record (field "a" string)))
+                     (component
+                       (alias outer 1 $s (type $x))
+                       (type $u (record (field "a" u32)))
+                       (type $v (record (field "a" string)))
+                       (type (stream {stream}))))"#
+            ))
+            .unwrap();
+            let mut comp = ComponentParser::new().parse(&bytes).unwrap();
+            let sub = comp.sub_components.remove(0);
+            let element = sub.p3_elements.values().next().unwrap().clone();
+            (sub, element)
+        };
+        // The alias itself is unknown, so it is not sizeable.
+        let (c, x) = nested("$x");
+        assert!(!c.can_size_exactly(&x));
+        // Types defined after it resolve to themselves.
+        let (c, u) = nested("$u");
+        assert_eq!(c.canonical_abi_element_size(&u), 4);
+        let (c, v) = nested("$v");
+        assert_eq!(c.canonical_abi_element_size(&v), 8);
     }
 }
