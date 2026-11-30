@@ -149,6 +149,28 @@ pub struct P3Handle {
     pub direct: bool,
 }
 
+/// #666: whether a type, or any type declared inside it at any depth, is a
+/// `stream` or `future`. wasmparser limits how deeply types nest.
+fn declares_stream_or_future(ty: &wasmparser::ComponentType) -> bool {
+    use wasmparser::{
+        ComponentDefinedType, ComponentType, ComponentTypeDeclaration, InstanceTypeDeclaration,
+    };
+    match ty {
+        ComponentType::Defined(
+            ComponentDefinedType::Stream(_) | ComponentDefinedType::Future(_),
+        ) => true,
+        ComponentType::Component(decls) => decls.iter().any(|d| match d {
+            ComponentTypeDeclaration::Type(t) => declares_stream_or_future(t),
+            _ => false,
+        }),
+        ComponentType::Instance(decls) => decls.iter().any(|d| match d {
+            InstanceTypeDeclaration::Type(t) => declares_stream_or_future(t),
+            _ => false,
+        }),
+        _ => false,
+    }
+}
+
 /// #666: what a search for a `stream` or `future` in a type found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum P3Search {
@@ -1314,6 +1336,16 @@ impl ComponentParser {
                             _
                         ))
                     );
+                    if matches!(
+                        ty,
+                        wasmparser::ComponentType::Component(_)
+                            | wasmparser::ComponentType::Instance(_)
+                    ) && declares_stream_or_future(&ty)
+                    {
+                        component.p3_async_features.push(
+                            "stream or future type in a component or instance type".to_string(),
+                        );
+                    }
                     let p3_element = match &ty {
                         wasmparser::ComponentType::Defined(
                             wasmparser::ComponentDefinedType::Stream(Some(t))
@@ -2229,15 +2261,12 @@ impl ParsedComponent {
             .cloned()
     }
 
-    /// #666: this component defines or imports a stream or future type, or
-    /// uses a stream or future built-in.
+    /// #666: this component declares a stream or future type anywhere, also
+    /// inside a component or instance type, or uses a stream or future
+    /// built-in. (Flattening adds this for an enclosing component it drops.)
     pub fn mentions_stream_or_future(&self) -> bool {
         let is_p3 = |s: &str| s.starts_with("stream") || s.starts_with("future");
         self.p3_async_features.iter().any(|f| is_p3(f.trim()))
-            || self
-                .instance_type_p3
-                .values()
-                .any(|p| matches!(p, P3Search::Found(_)))
             || self
                 .canonical_functions
                 .iter()
