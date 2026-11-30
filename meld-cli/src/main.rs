@@ -134,6 +134,21 @@ enum Commands {
         #[arg(long, default_value_t = 16)]
         async_events: u32,
 
+        /// Let streams and futures cross between fused components (#666).
+        /// ONLY for a runtime that keeps ONE stream/future handle table for
+        /// all fused components.
+        ///
+        /// meld passes each handle index unchanged. On a runtime with a table
+        /// per component, that index names nothing, or the wrong stream, and
+        /// meld cannot check which kind of runtime loads the output. Covers a
+        /// stream or future that is itself a parameter or the result. Still
+        /// refused: one inside another type, across --domain groups, or in a
+        /// sync call to an async function. Each one is printed as a warning
+        /// and listed under `shared_handle_table` in the --emit-import-map
+        /// JSON; the attestation records the flag.
+        #[arg(long)]
+        shared_handle_table: bool,
+
         /// SR-86 / #427: group inputs into memory domains — fuse within a
         /// domain, keep the Canonical ABI between. Repeat once per domain:
         ///
@@ -402,6 +417,7 @@ fn main() -> Result<()> {
             async_subtasks,
             async_waitable_sets,
             async_events,
+            shared_handle_table,
             profile,
             explain,
             domain,
@@ -424,6 +440,7 @@ fn main() -> Result<()> {
                     waitable_sets: async_waitable_sets,
                     events_per_set: async_events,
                 },
+                shared_handle_table,
                 stats,
                 no_attestation,
                 reproducible,
@@ -551,6 +568,7 @@ fn fuse_command(
     pack_rebase: bool,
     share_stack: bool,
     async_bounds: meld_core::async_edges::AsyncBounds,
+    shared_handle_table: bool,
     show_stats: bool,
     no_attestation: bool,
     reproducible: bool,
@@ -766,6 +784,7 @@ fn fuse_command(
         pack_rebase,
         share_stack,
         async_bounds,
+        shared_handle_table,
         preserve_names,
         output_format,
         opaque_resources,
@@ -861,9 +880,27 @@ fn fuse_command(
     // Write output
     fs::write(&output, &fused_bytes).with_context(|| format!("Failed to write {}", output))?;
 
+    for h in &stats.shared_handles {
+        eprintln!(
+            "warning: --shared-handle-table: component {} and component {} exchange a `{}` \
+             handle unchanged ({} of `{}` `{}`). This is valid only if the runtime keeps one \
+             handle table for both (#666)",
+            h.caller,
+            h.callee,
+            h.ty,
+            match h.param {
+                Some(i) => format!("parameter {i}"),
+                None => "the result".to_string(),
+            },
+            h.import_module,
+            h.import_field,
+        );
+    }
+
     // Emit import map if requested
     if let Some(ref map_path) = emit_import_map {
-        write_import_map(&fused_bytes, map_path, &stats.import_map)
+        let shared = shared_handle_table.then_some(&stats.shared_handles[..]);
+        write_import_map(&fused_bytes, map_path, &stats.import_map, shared)
             .with_context(|| format!("Failed to write import map to {}", map_path))?;
         println!();
         println!("Import map: {}", map_path);
@@ -1290,6 +1327,7 @@ fn write_import_map(
     wasm_bytes: &[u8],
     path: &str,
     host_contract: &[meld_core::import_map::ImportMapEntry],
+    shared_handles: Option<&[meld_core::resolver::SharedHandle]>,
 ) -> Result<()> {
     use wasmparser::{Parser, Payload};
 
@@ -1343,7 +1381,24 @@ fn write_import_map(
         }
     }
 
-    let map = serde_json::json!({ "version": IMPORT_MAP_VERSION, "imports": imports });
+    let mut map = serde_json::json!({ "version": IMPORT_MAP_VERSION, "imports": imports });
+    // Present exactly when the flag was given, even with nothing to list.
+    if let Some(handles) = shared_handles {
+        map["shared_handle_table"] = handles
+            .iter()
+            .map(|h| {
+                serde_json::json!({
+                    "caller": h.caller,
+                    "callee": h.callee,
+                    "import": { "module": h.import_module, "name": h.import_field },
+                    "export": h.export,
+                    "param": h.param,
+                    "type": h.ty,
+                    "async_edge": h.async_edge,
+                })
+            })
+            .collect();
+    }
     let json = serde_json::to_string_pretty(&map).context("Failed to serialize import map")?;
     fs::write(path, json).with_context(|| format!("Failed to write {}", path))?;
 
@@ -1497,7 +1552,7 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         let map_path = dir.join("test_imports.json");
 
-        write_import_map(&wasm_bytes, map_path.to_str().unwrap(), &[]).unwrap();
+        write_import_map(&wasm_bytes, map_path.to_str().unwrap(), &[], None).unwrap();
 
         let contents = std::fs::read_to_string(&map_path).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&contents).unwrap();
@@ -1569,7 +1624,7 @@ mod tests {
         let dir = std::env::temp_dir().join("meld_test_import_map_513");
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("m.json");
-        write_import_map(&wasm_bytes, path.to_str().unwrap(), &contract).unwrap();
+        write_import_map(&wasm_bytes, path.to_str().unwrap(), &contract, None).unwrap();
         let v: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let a = v["imports"].as_array().unwrap();

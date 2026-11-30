@@ -188,6 +188,11 @@ pub struct FusionParameters {
     /// runtime with custom-page-sizes enabled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_page_size: Option<u32>,
+    /// #666: the build promised a runtime with one stream/future handle table
+    /// for all fused components, so handles may cross between them unchanged.
+    /// Absent means no such promise (default records stay byte-identical).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared_handle_table: bool,
 }
 
 /// Fusion-specific metadata
@@ -905,6 +910,7 @@ mod tests {
             domains: Vec::new(),
             exports: None,
             memory_page_size: Some(1),
+            shared_handle_table: true,
         };
         let stats = FusionStats::default();
         let attestation = FusionAttestationBuilder::new("meld", "0.1.0")
@@ -933,6 +939,7 @@ mod tests {
             "output_format",
             "reproducible",
             "memory_page_size",
+            "shared_handle_table",
         ] {
             assert!(
                 recorded.get(key).is_some(),

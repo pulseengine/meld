@@ -16773,6 +16773,7 @@ mod tests {
         );
         let graph = crate::resolver::DependencyGraph {
             async_edges: Vec::new(),
+            shared_handles: Vec::new(),
             instantiation_order: vec![0, 1],
             resolved_imports: std::collections::HashMap::new(),
             unresolved_imports: Vec::new(),

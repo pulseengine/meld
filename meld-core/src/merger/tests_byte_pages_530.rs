@@ -11,6 +11,7 @@ fn byte_pages_are_refused_with_resource_reexporters() {
     // (`allocate_handle_tables`), the wrong unit on a (pagesize 1) memory.
     let graph = DependencyGraph {
         async_edges: Vec::new(),
+        shared_handles: Vec::new(),
         instantiation_order: Vec::new(),
         resolved_imports: std::collections::HashMap::new(),
         adapter_sites: Vec::new(),

@@ -228,6 +228,17 @@ pub struct FuserConfig {
     /// be non-zero.
     pub async_bounds: async_edges::AsyncBounds,
 
+    /// #666: the runtime keeps ONE stream/future handle table for all fused
+    /// components (`--shared-handle-table`). meld then passes a stream or
+    /// future that is itself a parameter or result unchanged instead of
+    /// refusing the call, and lists each one in
+    /// [`FusionStats::shared_handles`].
+    ///
+    /// meld cannot check this promise. On a runtime with a table per
+    /// component, a handle passed this way names nothing, or the wrong stream.
+    /// Default `false`.
+    pub shared_handle_table: bool,
+
     /// Whether to preserve debug names
     pub preserve_names: bool,
 
@@ -381,6 +392,7 @@ impl Default for FuserConfig {
             pack_rebase: false,
             share_stack: false,
             async_bounds: async_edges::AsyncBounds::default(),
+            shared_handle_table: false,
             preserve_names: false,
             custom_sections: CustomSectionHandling::Merge,
             dwarf_handling: DwarfHandling::Remap,
@@ -789,6 +801,10 @@ pub struct FusionStats {
     /// ADR-10 step 3: async-lower calls between fused components emitted as
     /// `pulseengine:async-edges` entries.
     pub async_edges: usize,
+
+    /// #666: each stream or future handle that a fused call passes unchanged.
+    /// Empty without [`FuserConfig::shared_handle_table`].
+    pub shared_handles: Vec<resolver::SharedHandle>,
 
     /// Number of identity-trampoline adapters inlined away (#304): the caller's
     /// import was wired directly to the target instead of through the thunk, so
@@ -1676,8 +1692,10 @@ impl Fuser {
             self.components.len()
         );
         let resolver = Resolver::with_strategy(self.config.memory_strategy)
-            .with_domains(self.component_domains());
+            .with_domains(self.component_domains())
+            .with_shared_handle_table(self.config.shared_handle_table);
         let graph = resolver.resolve_with_hints(&self.components, &self.wiring_hints)?;
+        stats.shared_handles = graph.shared_handles.clone();
         stats.imports_resolved = graph.resolved_imports.len();
 
         // #298: compute the vestigial-`cabi_realloc` verdict. When it holds
@@ -3406,6 +3424,9 @@ impl Fuser {
             // which carries them itself when present (as the signature manifest
             // carries its own version) and is absent when there are no edges.
             async_bounds: _,
+            // #666: a promise about the runtime that the output depends on.
+            // Recorded only when made, so default records stay byte-identical.
+            shared_handle_table,
             // #463: the export policy) changes what the artifact exports, so a
             // reader holding only the artifact needs to know the shorter list
             // was deliberate. Recorded only when not the default, so default
@@ -3439,6 +3460,7 @@ impl Fuser {
                 .then(|| export_policy.as_str().to_string()),
             memory_page_size: (*memory_page_size != MemoryPageSize::Page)
                 .then(|| memory_page_size.bytes()),
+            shared_handle_table: *shared_handle_table,
         }
     }
 
@@ -4199,6 +4221,7 @@ mod tests {
     fn empty_graph_298() -> crate::resolver::DependencyGraph {
         crate::resolver::DependencyGraph {
             async_edges: Vec::new(),
+            shared_handles: Vec::new(),
             instantiation_order: Vec::new(),
             resolved_imports: std::collections::HashMap::new(),
             adapter_sites: Vec::new(),

@@ -96,6 +96,7 @@ fn test_import_memory_and_realloc_indices_populated() {
 
     let graph = DependencyGraph {
         async_edges: Vec::new(),
+        shared_handles: Vec::new(),
         instantiation_order: vec![0, 1],
         resolved_imports: HashMap::new(),
         adapter_sites: Vec::new(),
@@ -265,6 +266,7 @@ fn test_cabi_realloc_suffixed_exports_generated() {
 
     let graph = DependencyGraph {
         async_edges: Vec::new(),
+        shared_handles: Vec::new(),
         instantiation_order: vec![0, 1, 2],
         resolved_imports: HashMap::new(),
         adapter_sites: Vec::new(),
@@ -429,6 +431,7 @@ fn test_shared_memory_no_suffixed_realloc_exports() {
 
     let graph = DependencyGraph {
         async_edges: Vec::new(),
+        shared_handles: Vec::new(),
         instantiation_order: vec![0, 1],
         resolved_imports: HashMap::new(),
         adapter_sites: Vec::new(),
@@ -616,6 +619,7 @@ fn test_298_vestigial_grow_blocks_shared_rebase_fusion() {
 
     let graph = DependencyGraph {
         async_edges: Vec::new(),
+        shared_handles: Vec::new(),
         instantiation_order: vec![0, 1],
         resolved_imports: HashMap::new(),
         adapter_sites: Vec::new(),
@@ -795,6 +799,7 @@ fn test_298_fork_arena_realloc_fuses_under_shared_rebase_today() {
 
     let graph = DependencyGraph {
         async_edges: Vec::new(),
+        shared_handles: Vec::new(),
         instantiation_order: vec![0, 1],
         resolved_imports: HashMap::new(),
         adapter_sites: Vec::new(),

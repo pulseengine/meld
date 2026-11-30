@@ -54,6 +54,35 @@ pub struct DependencyGraph {
     /// an adapter site; it is moved here, its caller import stays an import,
     /// and the runtime drives it through the `pulseengine:async-edges` table.
     pub async_edges: Vec<AsyncEdge>,
+
+    /// #666: the stream and future handles that cross between fused
+    /// components unchanged. Empty without `--shared-handle-table`.
+    pub shared_handles: Vec<SharedHandle>,
+}
+
+/// #666: a stream or future handle that a fused call passes between two
+/// components unchanged (`--shared-handle-table`). It is valid only if the
+/// runtime keeps one handle table for both.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedHandle {
+    /// The calling component.
+    pub caller: usize,
+    /// The component that implements the function.
+    pub callee: usize,
+    /// The caller's core import: module and field, as the component names
+    /// them (the emitted field may also have a `$N` suffix).
+    pub import_module: String,
+    pub import_field: String,
+    /// The callee's core export.
+    pub export: String,
+    /// The parameter's position, or `None` for the result.
+    pub param: Option<usize>,
+    /// The handle's type, such as `stream<Primitive(U32)>` (see
+    /// [`crate::parser::P3Handle::desc`]).
+    pub ty: String,
+    /// The entry of the `pulseengine:async-edges` section that describes the
+    /// call; `None` for a sync call.
+    pub async_edge: Option<usize>,
 }
 
 /// ADR-10 step 3: an `[async-lower]` call from one fused component to a
@@ -2636,6 +2665,8 @@ pub struct Resolver {
     /// lands in a different linear memory and must copy, which is the whole
     /// point — the elided copy is the privilege boundary.
     domains: Vec<Vec<usize>>,
+    /// #666: let direct stream and future handles cross fused calls unchanged.
+    shared_handle_table: bool,
 }
 
 impl Resolver {
@@ -2645,6 +2676,7 @@ impl Resolver {
             allow_unresolved: true,
             memory_strategy: MemoryStrategy::MultiMemory,
             domains: Vec::new(),
+            shared_handle_table: false,
         }
     }
 
@@ -2662,6 +2694,13 @@ impl Resolver {
     /// SR-86: set the memory-domain grouping (internal component indices).
     pub fn with_domains(mut self, domains: Vec<Vec<usize>>) -> Self {
         self.domains = domains;
+        self
+    }
+
+    /// #666: let a stream or future that is itself a parameter or result
+    /// cross a fused call unchanged (`--shared-handle-table`).
+    pub fn with_shared_handle_table(mut self, shared: bool) -> Self {
+        self.shared_handle_table = shared;
         self
     }
 
@@ -2690,6 +2729,7 @@ impl Resolver {
             allow_unresolved: true,
             memory_strategy,
             domains: Vec::new(),
+            shared_handle_table: false,
         }
     }
 
@@ -2699,6 +2739,7 @@ impl Resolver {
             allow_unresolved: false,
             memory_strategy: MemoryStrategy::MultiMemory,
             domains: Vec::new(),
+            shared_handle_table: false,
         }
     }
 
@@ -2714,6 +2755,7 @@ impl Resolver {
     ) -> Result<DependencyGraph> {
         let mut graph = DependencyGraph {
             async_edges: Vec::new(),
+            shared_handles: Vec::new(),
             instantiation_order: Vec::new(),
             resolved_imports: HashMap::new(),
             unresolved_imports: Vec::new(),
@@ -2992,7 +3034,8 @@ impl Resolver {
         let edges = Self::refuse_async_lowered_edges(components, &graph)?;
         Self::refuse_async_lift_mismatch(components, &graph)?;
         Self::refuse_unlifted_callee_export(components, &graph)?;
-        Self::refuse_stream_future_across_fused_edge(components, &graph)?;
+        graph.shared_handles =
+            self.check_streams_and_futures_across_fused_edges(components, &graph, &edges)?;
         self.extract_async_edges(components, &mut graph, edges)?;
 
         Ok(graph)
@@ -3009,12 +3052,22 @@ impl Resolver {
     /// site's core function (its type index is in the component's own type
     /// scope); `refuse_unlifted_callee_export` has already refused sites no
     /// lift reaches.
-    fn refuse_stream_future_across_fused_edge(
+    ///
+    /// With `--shared-handle-table`, the runtime promises one handle table
+    /// for all fused components, so the sender's index is also the
+    /// receiver's. A handle that is itself a parameter or the result may then
+    /// cross, and is returned. Still refused: a handle inside another type,
+    /// one that would cross a `--domain` boundary, and a sync call to an async
+    /// function, whose adapter blocks the caller until the callee finishes.
+    fn check_streams_and_futures_across_fused_edges(
+        &self,
         components: &[ParsedComponent],
         graph: &DependencyGraph,
-    ) -> Result<()> {
+        async_edges: &[(usize, u32)],
+    ) -> Result<Vec<SharedHandle>> {
+        let mut shared = Vec::new();
         let mut per_component: HashMap<usize, HashMap<(usize, u32), Vec<u32>>> = HashMap::new();
-        for site in &graph.adapter_sites {
+        for (site_idx, site) in graph.adapter_sites.iter().enumerate() {
             if site.from_component == site.to_component {
                 continue;
             }
@@ -3046,29 +3099,80 @@ impl Resolver {
             let Some(types) = lift_types.get(&(site.to_module, site.export_func_idx)) else {
                 continue;
             };
-            let handle =
-                types
+            for t in types {
+                let Some(ComponentTypeKind::Function { params, results }) =
+                    component.get_type_definition(*t).map(|t| &t.kind)
+                else {
+                    continue;
+                };
+                let values = params
                     .iter()
-                    .find_map(|t| match &component.get_type_definition(*t)?.kind {
-                        ComponentTypeKind::Function { params, results } => params
-                            .iter()
-                            .map(|(_, v)| v)
-                            .chain(results.iter().map(|(_, v)| v))
-                            .find_map(|v| component.p3_handle_in_valtype(v)),
-                        _ => None,
-                    });
-            if let Some(crate::parser::P3Handle { desc, .. }) = handle {
-                return Err(Error::UnsupportedFeature(format!(
-                    "component {} calls `{}` in component {} (core export `{}`), and its \
-                     signature carries a `{desc}` handle. The Canonical ABI moves that handle \
-                     into the receiving instance's table under a new index; a fused call would \
-                     pass the sender's index raw. meld cannot fuse stream or future values \
-                     across components until ADR-10 step 6 (#666)",
-                    site.from_component, site.import_name, site.to_component, site.export_name
-                )));
+                    .enumerate()
+                    .map(|(i, (_, v))| (Some(i), v))
+                    .chain(results.iter().map(|(_, v)| (None, v)));
+                for (param, value) in values {
+                    let Some(handle) = component.p3_handle_in_valtype(value) else {
+                        continue;
+                    };
+                    let refuse = |why: &str| {
+                        Error::UnsupportedFeature(format!(
+                            "component {} calls `{}` in component {} (core export `{}`), and \
+                             its signature carries a `{}` handle. {why} (#666)",
+                            site.from_component,
+                            site.import_name,
+                            site.to_component,
+                            site.export_name,
+                            handle.desc
+                        ))
+                    };
+                    if !self.shared_handle_table {
+                        return Err(refuse(
+                            "The Canonical ABI moves that handle into the receiving \
+                             instance's table under a new index; a fused call would pass the \
+                             sender's index raw. meld cannot fuse stream or future values \
+                             across components until ADR-10 step 6. If the runtime keeps one \
+                             handle table for all fused components, see --shared-handle-table",
+                        ));
+                    }
+                    if !handle.direct {
+                        return Err(refuse(
+                            "It is inside another type; --shared-handle-table covers only a \
+                             handle that is itself a parameter or the result",
+                        ));
+                    }
+                    if self.domain_of(site.from_component) != self.domain_of(site.to_component) {
+                        return Err(refuse(
+                            "The two components are in different --domain groups, which must \
+                             not share a handle table (ADR-10 §4), so --shared-handle-table \
+                             does not cover this call",
+                        ));
+                    }
+                    let is_async_edge = async_edges.iter().any(|(i, _)| *i == site_idx);
+                    if site.is_async_lift && !is_async_edge {
+                        return Err(refuse(
+                            "It is a sync call to an async function. Its adapter blocks the \
+                             caller until the callee finishes, so the caller could not serve \
+                             the other end, and --shared-handle-table does not cover it",
+                        ));
+                    }
+                    let crossing = SharedHandle {
+                        caller: site.from_component,
+                        callee: site.to_component,
+                        import_module: site.import_module.clone(),
+                        import_field: site.import_name.clone(),
+                        export: site.export_name.clone(),
+                        param,
+                        ty: handle.desc.clone(),
+                        // Filled in by `extract_async_edges`.
+                        async_edge: None,
+                    };
+                    if !shared.contains(&crossing) {
+                        shared.push(crossing);
+                    }
+                }
             }
         }
-        Ok(())
+        Ok(shared)
     }
 
     /// #565: refuse a cross-component adapter site whose callee core function
@@ -3373,6 +3477,7 @@ impl Resolver {
             return Ok(());
         }
         edges.sort_unstable_by_key(|(idx, _)| *idx);
+        let mut shared_handles = std::mem::take(&mut graph.shared_handles);
         let mut seen: HashSet<(usize, u32)> = HashSet::new();
         let mut found = Vec::new();
         for &(idx, lower) in &edges {
@@ -3453,7 +3558,15 @@ impl Resolver {
             else {
                 return Err(refuse("the callee's function type could not be resolved"));
             };
-            let classify = |v: &ComponentValType| EdgeValue::classify(callee, v);
+            // #666: a stream or future is an `i32` handle. Without
+            // `--shared-handle-table`, one has already been refused.
+            let classify = |v: &ComponentValType| match callee.p3_handle_in_valtype(v) {
+                Some(handle) if handle.direct && self.shared_handle_table => {
+                    Some(EdgeValue::Prim(crate::parser::PrimitiveValType::U32))
+                }
+                Some(_) => None,
+                None => EdgeValue::classify(callee, v),
+            };
             let mut borrow_reps = Vec::new();
             let mut edge_params = Vec::new();
             for (_, v) in params {
@@ -3544,6 +3657,16 @@ impl Resolver {
             if !seen.insert((site.from_component, lower)) {
                 continue;
             }
+            for handle in &mut shared_handles {
+                if handle.caller == site.from_component
+                    && handle.callee == site.to_component
+                    && handle.import_module == site.import_module
+                    && handle.import_field == site.import_name
+                    && handle.export == site.export_name
+                {
+                    handle.async_edge = Some(found.len());
+                }
+            }
             found.push(AsyncEdge {
                 site: site.clone(),
                 lower_core_func: lower,
@@ -3559,6 +3682,7 @@ impl Resolver {
             graph.adapter_sites.remove(*idx);
         }
         graph.async_edges = found;
+        graph.shared_handles = shared_handles;
         Ok(())
     }
 
@@ -7708,6 +7832,7 @@ mod tests {
         // callees are modules 0 and 1, both export "f").
         let mut graph = DependencyGraph {
             async_edges: Vec::new(),
+            shared_handles: Vec::new(),
             instantiation_order: vec![0],
             resolved_imports: HashMap::new(),
             unresolved_imports: Vec::new(),
