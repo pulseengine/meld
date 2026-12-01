@@ -370,9 +370,14 @@ fn emit_one(
                         .into(),
                 ));
             }
-            if let (iface, Some(rn)) =
+            // Matched by resource name only, as the sync bridge's
+            // `caller_has_ht` does: the interface can differ through `use`.
+            if let (_, Some(rn)) =
                 crate::adapter::fact::parse_resource_import(&op.import_module, &op.import_field)
-                && merged.handle_tables.contains_key(&(caller, iface, rn))
+                && merged
+                    .handle_tables
+                    .keys()
+                    .any(|(c, _, r)| *c == caller && *r == rn)
             {
                 return Err(refuse(
                     "the caller keeps a handle table for the borrowed resource, which an async \

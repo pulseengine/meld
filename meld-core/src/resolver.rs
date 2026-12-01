@@ -3263,17 +3263,47 @@ impl Resolver {
                         names_match(u, *world, &site.import_module, &site.import_name)
                     })
                 });
-            let via_shim = || {
-                async_imports
-                    .iter()
-                    .filter(|((c, m), _)| *c == site.from_component && *m != site.from_module)
-                    .flat_map(|(_, list)| list.iter())
-                    .find(|(u, _)| {
-                        u.display_module.as_deref() == Some(site.import_module.as_str())
-                            && u.display_field.as_deref() == Some(site.import_name.as_str())
-                    })
-            };
-            if let Some((u, world)) = same_module.or_else(via_shim) {
+            // Only a call the calling module does not lower itself can be
+            // shim-routed: a module that imports any `canon lower` (sync
+            // included) under the site's core names is that lowering's caller,
+            // whatever the names collide with elsewhere (Mythos #730).
+            let lowered_here = graph.unresolved_imports.iter().any(|u| {
+                u.component_idx == site.from_component
+                    && u.module_idx == site.from_module
+                    && u.lower_core_func.is_some()
+                    && u.module_name == site.import_module
+                    && u.field_name == site.import_name
+            });
+            let mut shim_candidates: Vec<(usize, &(&UnresolvedImport, bool))> =
+                if same_module.is_some() || lowered_here {
+                    Vec::new()
+                } else {
+                    async_imports
+                        .iter()
+                        .filter(|((c, m), _)| *c == site.from_component && *m != site.from_module)
+                        .flat_map(|((_, m), list)| list.iter().map(move |e| (*m, e)))
+                        .filter(|(_, (u, _))| {
+                            u.display_module.as_deref() == Some(site.import_module.as_str())
+                                && u.display_field.as_deref() == Some(site.import_name.as_str())
+                        })
+                        .collect()
+                };
+            // `async_imports` is a HashMap: pick by module index, and refuse
+            // two different lowerings behind one name rather than guess.
+            shim_candidates.sort_by_key(|(m, _)| *m);
+            if shim_candidates
+                .windows(2)
+                .any(|w| w[0].1.0.lower_core_func != w[1].1.0.lower_core_func)
+            {
+                return Err(Error::UnsupportedFeature(format!(
+                    "component {} calls `{}::{}`, and more than one async lowering in its other \
+                     core modules carries that name; meld cannot tell which one the call is \
+                     routed to (#666)",
+                    site.from_component, site.import_module, site.import_name
+                )));
+            }
+            let via_shim = shim_candidates.first().map(|(_, e)| *e);
+            if let Some((u, world)) = same_module.or(via_shim) {
                 let Some(lower) = u.lower_core_func.filter(|_| !*world) else {
                     return Err(Error::UnsupportedFeature(format!(
                         "component {} calls the world-level function `{}` with the async \
