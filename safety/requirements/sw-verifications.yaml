@@ -2278,3 +2278,29 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-28T18:00:00Z
+  - id: SWV-157
+    type: sw-verification
+    title: "Verification of SR-147: the single-handle-table opt-in"
+    status: implemented
+    release: v0.74.0
+    description: "meld-core/tests/stream_future_edge_666.rs: with HandleTable::Single the stream and future fixtures fuse, validate and carry a section starting [2, 1]; the edge-less scalar fixture writes exactly [2, 1, 0, 8, 4, 16, 0, 0] under Single and no section by default; the attestation names handle_table: single only under Single. The async_edges unit test checks the same bytes from the plan. Potency: emitting flags 0 for Single turns two tests red; keeping the refusal under Single turns one red. Manual acceptance on the reporter's com3 + position-server3 pair (not committed; permission asked on #666): fuses under --memory multi --handle-table single and validates; the get-result edge converts self with the callee's [resource-rep] and stores the stream handle at the caller's retptr in the caller's memory."
+    links:
+      - type: verifies
+        target: SR-147
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-01T22:00:00Z
+  - id: SWV-158
+    type: sw-verification
+    title: "Verification of SR-148: shim-routed async lowering is an async edge"
+    status: implemented
+    release: v0.74.0
+    description: "meld-core/tests/p3_async_edges_548.rs a_shim_routed_async_lowering_is_an_async_edge fuses the corpus fixture rust-lowered-send.wasm and requires a version-2 section naming one edge, a:b/i [async-lower]one-argument from component 0 to component 1. Potency: meld 0.73.0 refuses this fixture (the task.return shape refusal on the trampoline path), so the test fails on main."
+    links:
+      - type: verifies
+        target: SR-148
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-01T22:00:00Z

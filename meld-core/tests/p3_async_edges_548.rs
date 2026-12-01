@@ -149,9 +149,9 @@ struct Edge {
     results: Vec<u8>,
 }
 
-fn decode(b: &[u8]) -> ([u32; 5], Vec<Edge>, u32) {
+fn decode(b: &[u8]) -> ([u32; 6], Vec<Edge>, u32) {
     let mut r = Reader { b, at: 0 };
-    let header = [r.uleb(), r.uleb(), r.uleb(), r.uleb(), r.uleb()];
+    let header = [r.uleb(), r.uleb(), r.uleb(), r.uleb(), r.uleb(), r.uleb()];
     let n = r.uleb();
     let edges = (0..n)
         .map(|_| Edge {
@@ -185,8 +185,8 @@ fn edge_section_is_versioned_and_names_exports() {
     let (header, edges, types) = decode(&section(&core).expect("section present"));
     assert_eq!(
         header,
-        [1, 1, 8, 4, 16],
-        "version, max_edges, default bounds"
+        [2, 0, 1, 8, 4, 16],
+        "version, flags, max_edges, default bounds"
     );
     assert_eq!(types, 0);
     assert_eq!(
@@ -619,4 +619,33 @@ fn tuple_param_is_still_refused() {
     let tup = |s: &str| s.replace("string", "(tuple u32 u32)");
     let err = fuse(&[&tup(ECHO_CALLER), &tup(ECHO_CALLEE)]).expect_err("composites are refused");
     assert!(err.contains("#548") && err.contains("records"), "{err}");
+}
+
+/// #666: wit-component routes a lowering that needs a memory through its
+/// shim, so the `canon lower ... async` is imported by the fixup module under
+/// a numeric name while the call is made from the main module. The edge used
+/// to be matched only within the calling module, missed, and left to the
+/// legacy sync-to-async trampoline, which refused this fixture over its
+/// task.return shape. It is an async edge.
+// rivet: verifies SWV-158
+#[test]
+fn a_shim_routed_async_lowering_is_an_async_edge() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tests/wit_bindgen/fixtures/rust-lowered-send.wasm");
+    let bytes = std::fs::read(&path).expect("tracked corpus fixture");
+    let mut fuser = Fuser::new(FuserConfig {
+        memory_strategy: MemoryStrategy::MultiMemory,
+        attestation: false,
+        ..Default::default()
+    });
+    fuser.add_component(&bytes).expect("parses");
+    let core = fuser.fuse().expect("fuses as an async edge");
+    let (header, edges, _) = decode(&section(&core).expect("section present"));
+    assert_eq!(&header[..3], &[2, 0, 1], "version, flags, max_edges");
+    assert_eq!(edges.len(), 1);
+    assert_eq!(
+        edges[0].import,
+        ("a:b/i".into(), "[async-lower]one-argument".into())
+    );
+    assert_eq!((edges[0].caller, edges[0].callee), (0, 1));
 }

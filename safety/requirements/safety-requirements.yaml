@@ -4434,3 +4434,42 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-11-28T18:00:00Z
+  - id: SR-147
+    type: sw-req
+    title: "--handle-table single passes stream and future handles raw and marks the output for single-table runtimes"
+    status: implemented
+    release: v0.74.0
+    description: "With --handle-table single (FuserConfig::handle_table = HandleTable::Single, #666), meld shall not refuse a stream or future handle across a fused edge: a sync adapter and an async edge's start and return adapters pass the handle as one i32, unchanged. The output shall carry the pulseengine:async-edges section at version 2 with flags bit 0 set, written even when the fusion has no async edges, and the attestation shall record handle_table: single. The default (per-instance) keeps the #666 refusal, writes flags 0, writes no section without edges, and records nothing. An async edge also carries a borrow of a resource the callee defines, converted with the callee's [resource-rep] as the sync adapters do."
+    links:
+      - type: derives-from
+        target: SYS-4
+    fields:
+      verification-criteria: >
+        Fails if, with HandleTable::Single, the #666 stream and future
+        fixtures are refused, do not validate, or carry a section not starting
+        with version 2, flags 1; if the flag alone on an edge-less fusion does
+        not write exactly [2, 1, 0, 8, 4, 16, 0, 0]; if the default writes a
+        section without edges; or if the attestation records handle_table
+        when the mode is not set, or omits it when it is.
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-01T22:00:00Z
+  - id: SR-148
+    type: sw-req
+    title: "An async lowering routed through wit-component's shim is fused as an async edge"
+    status: implemented
+    release: v0.74.0
+    description: "When the caller's canon lower ... async is imported by another core module of the same component (wit-component's fixup module, under a numeric name) and the call is made from the main module through the shim's table, meld shall still identify the call as an ADR-10 step-3 async edge, matching the lowering by its display names within the calling component (#666). Before this only the calling module was searched, the edge was missed, and the call fell through to the legacy sync-to-async trampoline (the #555 path), which either refused it or needed a [waitable-set-poll] import."
+    links:
+      - type: derives-from
+        target: SYS-4
+    fields:
+      verification-criteria: >
+        Fails if the corpus fixture rust-lowered-send.wasm is refused, or if
+        its fused module's pulseengine:async-edges section does not name one
+        edge from component 0's a:b/i [async-lower]one-argument to component 1.
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-01T22:00:00Z
