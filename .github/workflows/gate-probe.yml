@@ -31,4 +31,4 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: pulseengine/temper/.github/actions/gate-probe@0dee66391757115812e0606224fded8b524df51e
+      - uses: pulseengine/temper/.github/actions/gate-probe@464191205f223acfeb738178a72da05630b1b48c
