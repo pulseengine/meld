@@ -177,8 +177,12 @@ jobs:
           path: verification-results.json
           if-no-files-found: warn
 
+      # A fork PR's token is read-only, so the comment is refused ("Resource
+      # not accessible by integration") and failed the gate although the
+      # verification passed (meld#719). The verdict stays in the job log and
+      # the uploaded report; only same-repo PRs get the comment.
       - name: Post sticky PR comment
-        if: github.event_name == 'pull_request' && always()
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
