@@ -13622,10 +13622,7 @@ impl FactStyleGenerator {
             body.instruction(&Instruction::GlobalGet(*global_idx));
             let mem_arg = wasm_encoder::MemArg {
                 offset: offset as u64,
-                align: match val_ty {
-                    wasm_encoder::ValType::I64 | wasm_encoder::ValType::F64 => 3,
-                    _ => 2,
-                },
+                align: align.trailing_zeros(),
                 target: wasm_encoder::MemArgTarget::Memory(caller_memory),
                 ordering: None,
             };
