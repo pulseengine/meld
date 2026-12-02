@@ -14,6 +14,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- A component that imports a core module or a component is refused, naming the import. Fusion used to drop the import and every export built on it, at exit 0 (#731).
 - An async call between fused components that wit-component routes through its shim (the `canon lower ... async` imported by the fixup module) is fused as an async edge (#666). meld looked for the lowering only in the calling module, missed it, and left the call to the legacy sync-to-async trampoline, which refused it or needed a `[waitable-set-poll]` import. `rust-lowered-send.wasm` from the test corpus now fuses.
 
 - `--component` output lifts a bare (world-level) export with the `memory`, string encoding and `realloc` its source lift names (#486). The bare-export path added `memory` only with a post-return and never `realloc`, so an export taking a string or list was lifted with no options; meld refused its own output with "canonical option `memory` is required". The interface and bare paths now share one realloc resolver.

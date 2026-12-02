@@ -224,8 +224,8 @@ test/binary/binary.wast	96	1130	assert_malformed	invalid-refused	-
 test/binary/binary.wast	97	1140	assert_malformed	invalid-refused	-
 test/binary/binary.wast	98	1149	assert_malformed	invalid-refused	-
 test/binary/binary.wast	99	1159	assert_malformed	invalid-refused	-
-test/linking/link-time-virtualization.wast	0	2	component	refused	msg:component N: core modules N and N both export `base` in the flat-name resolver path; ambiguous, and the previous behavio
-test/linking/shared-everything-dynamic-linking.wast	0	4	component	fused	-
+test/linking/link-time-virtualization.wast	0	2	component	refused	#731
+test/linking/shared-everything-dynamic-linking.wast	0	4	component	refused	#731
 test/linking/shared-everything-dynamic-linking.wast	10	152	component	fused	-
 test/linking/tags.wast	0	7	component	refused	msg:unsupported component feature: exception handling tags
 test/linking/tags.wast	10	137	assert_invalid	invalid-refused	-
@@ -240,16 +240,16 @@ test/linking/unit.wast	114	940	component	fused	-
 test/linking/unit.wast	119	1003	component	fused	-
 test/linking/unit.wast	125	1030	component	fused	-
 test/linking/unit.wast	130	1103	component	fused	-
-test/linking/unit.wast	139	1173	component	refused	msg:component N: core modules N and N both export `get` in the flat-name resolver path; ambiguous, and the previous behavior
+test/linking/unit.wast	139	1173	component	refused	#731
 test/linking/unit.wast	142	1192	component	fused	-
-test/linking/unit.wast	145	1230	component	fused	-
-test/linking/unit.wast	147	1267	component	fused	-
+test/linking/unit.wast	145	1230	component	refused	#731
+test/linking/unit.wast	147	1267	component	refused	#731
 test/linking/unit.wast	15	78	component	fused	-
-test/linking/unit.wast	152	1318	component	fused	-
+test/linking/unit.wast	152	1318	component	refused	#731
 test/linking/unit.wast	159	1362	component	fused	-
 test/linking/unit.wast	166	1418	component	fused	-
 test/linking/unit.wast	169	1468	component	fused	-
-test/linking/unit.wast	172	1535	component	fused	-
+test/linking/unit.wast	172	1535	component	refused	#731
 test/linking/unit.wast	179	1569	component	fused	-
 test/linking/unit.wast	183	1595	component	fused	-
 test/linking/unit.wast	185	1613	component	fused	-
@@ -257,7 +257,7 @@ test/linking/unit.wast	187	1639	component	fused	-
 test/linking/unit.wast	189	1661	component	fused	-
 test/linking/unit.wast	19	101	component	fused	-
 test/linking/unit.wast	191	1693	component	fused	-
-test/linking/unit.wast	195	1733	component	refused	msg:component N: core modules N and N both export `amount` in the flat-name resolver path; ambiguous, and the previous behav
+test/linking/unit.wast	195	1733	component	refused	#731
 test/linking/unit.wast	198	1787	component	fused	-
 test/linking/unit.wast	202	1830	component	fused	-
 test/linking/unit.wast	204	1846	component	fused	-
@@ -269,7 +269,7 @@ test/linking/unit.wast	22	124	component	fused	-
 test/linking/unit.wast	225	1990	component	fused	-
 test/linking/unit.wast	229	2018	component	fused	-
 test/linking/unit.wast	231	2050	component	refused	msg:component N: core modules N and N both export `get` in the flat-name resolver path; ambiguous, and the previous behavior
-test/linking/unit.wast	234	2076	component	fused	-
+test/linking/unit.wast	234	2076	component	refused	#731
 test/linking/unit.wast	24	142	component	fused	-
 test/linking/unit.wast	26	159	component	fused	-
 test/linking/unit.wast	28	179	component	fused	-
@@ -286,7 +286,7 @@ test/linking/unit.wast	69	469	component	fused	-
 test/linking/unit.wast	73	501	component	fused	-
 test/linking/unit.wast	75	529	component	fused	-
 test/linking/unit.wast	79	556	component	fused	-
-test/linking/unit.wast	81	588	component	fused	-
+test/linking/unit.wast	81	588	component	refused	#731
 test/linking/unit.wast	86	616	component	fused	-
 test/linking/unit.wast	9	50	component	fused	-
 test/linking/unit.wast	90	655	component	fused	-
@@ -387,7 +387,7 @@ test/validation/attributes.wast	6	98	assert_invalid	invalid-refused	-
 test/validation/attributes.wast	7	101	assert_invalid	invalid-refused	-
 test/validation/attributes.wast	8	106	assert_invalid	invalid-refused	-
 test/validation/attributes.wast	9	112	assert_invalid	invalid-refused	-
-test/validation/core-modules.wast	0	7	component-definition	fused	-
+test/validation/core-modules.wast	0	7	component-definition	refused	#731
 test/validation/core-modules.wast	1	24	assert_invalid	invalid-refused	-
 test/validation/core-modules.wast	10	110	assert_invalid	invalid-refused	-
 test/validation/core-modules.wast	2	36	assert_invalid	invalid-refused	-
@@ -525,7 +525,7 @@ test/validation/indicies.wast	10	280	component	refused	msg:no core modules found
 test/validation/indicies.wast	11	291	component	fused	-
 test/validation/indicies.wast	12	299	component	refused	msg:no core modules found in component
 test/validation/indicies.wast	13	311	component	refused	msg:no core modules found in component
-test/validation/indicies.wast	14	328	component	refused	msg:component N: core modules N and N both export `` in the flat-name resolver path; ambiguous, and the previous behavior si
+test/validation/indicies.wast	14	328	component	refused	#731
 test/validation/indicies.wast	15	341	component	fused	-
 test/validation/indicies.wast	16	371	component	fused	-
 test/validation/indicies.wast	2	73	component	refused	msg:no core modules found in component
@@ -561,14 +561,14 @@ test/validation/instantiation.wast	28	251	assert_invalid	invalid-refused	-
 test/validation/instantiation.wast	29	262	component-definition	refused	msg:no core modules found in component
 test/validation/instantiation.wast	3	32	assert_invalid	invalid-refused	-
 test/validation/instantiation.wast	30	269	assert_invalid	invalid-refused	-
-test/validation/instantiation.wast	31	281	component	fused	-
-test/validation/instantiation.wast	32	289	component	fused	-
+test/validation/instantiation.wast	31	281	component	refused	#731
+test/validation/instantiation.wast	32	289	component	refused	#731
 test/validation/instantiation.wast	33	297	assert_invalid	invalid-refused	-
 test/validation/instantiation.wast	34	305	assert_invalid	invalid-refused	-
 test/validation/instantiation.wast	35	313	assert_invalid	invalid-refused	-
 test/validation/instantiation.wast	36	321	assert_invalid	invalid-refused	-
-test/validation/instantiation.wast	37	332	component	fused	-
-test/validation/instantiation.wast	38	342	component	fused	-
+test/validation/instantiation.wast	37	332	component	refused	#731
+test/validation/instantiation.wast	38	342	component	refused	#731
 test/validation/instantiation.wast	39	356	assert_invalid	invalid-refused	-
 test/validation/instantiation.wast	4	41	assert_invalid	invalid-refused	-
 test/validation/instantiation.wast	40	364	assert_invalid	invalid-refused	-

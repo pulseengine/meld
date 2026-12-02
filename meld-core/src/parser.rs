@@ -1165,6 +1165,25 @@ impl ComponentParser {
                     let global_idx = component.instances.len() as u32;
                     let kind = match instance {
                         wasmparser::Instance::Instantiate { module_index, args } => {
+                            // Imported core modules come first in the core
+                            // module index space, and `core_modules` holds
+                            // only the defined ones; meld cannot instantiate
+                            // an imported module either. Refuse rather than
+                            // read the index as the wrong module, which
+                            // dropped the instance's exports at exit 0 (#731).
+                            if let Some(imported) = component
+                                .imports
+                                .iter()
+                                .find(|i| matches!(i.ty, wasmparser::ComponentTypeRef::Module(_)))
+                            {
+                                return Err(Error::UnsupportedFeature(format!(
+                                    "import \"{}\" is a core module, and this component \
+                                     instantiates core module {module_index}: meld cannot \
+                                     instantiate an imported core module, and would otherwise \
+                                     drop it and every export that uses it (#731)",
+                                    imported.name
+                                )));
+                            }
                             let parsed_args: Vec<_> = args
                                 .iter()
                                 .map(|arg| {
