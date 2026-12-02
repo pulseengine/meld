@@ -2304,3 +2304,16 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-12-01T22:00:00Z
+  - id: SWV-159
+    type: sw-verification
+    title: "Verification of SR-149: module and component imports are refused"
+    status: implemented
+    release: v0.74.0
+    description: "meld-core/tests/module_import_refused_731.rs requires refusal, naming the import, of: a core-module import that is instantiated; a component import; an unsatisfied core-module import that is never instantiated; a module import whose only same-named export is a function; and an instantiated module import even when another input exports a module under that name. Control: a function-shaped wasi:compile/loader import stays in the fused module's import section. The module-name link that p3_bridge_runtime.rs relies on (an uninstantiated import satisfied by another input's module export) still fuses. Potency: without the resolver half, 2 of 6 tests fail; without the parser half, the instantiated-and-satisfied case fuses at exit 0. The WAST ratchet moves 16 fuse outcomes to refused; the 33 exec outcomes it moves to not-fused all failed before (23 unresolved imports, 10 missing exports)."
+    links:
+      - type: verifies
+        target: SR-149
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-02T06:00:00Z

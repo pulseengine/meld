@@ -4475,3 +4475,21 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-12-01T22:00:00Z
+  - id: SR-149
+    type: sw-req
+    title: "A component that imports a core module or a component is refused, never dropped"
+    status: implemented
+    release: v0.74.0
+    description: "meld shall refuse, naming the import, an input component that imports a component, that imports a core module no other input exports as a core module under the same name, or that instantiates a core module while importing one. A fused core module cannot import either, and before this fusion dropped such an import and every export built on it at exit 0 with a valid output (#731). Runtimes (gust, kiln) rely on a module-loading import staying visible so that they can refuse it at load. A function-shaped loading interface (for example wasi:compile) remains an ordinary named import of the fused module."
+    links:
+      - type: derives-from
+        target: SYS-4
+    fields:
+      verification-criteria: >
+        Fails if a component importing a core module or a component fuses,
+        or if the error does not name the import; or if a function-shaped
+        wasi:compile import is missing from the fused module's imports.
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-02T06:00:00Z

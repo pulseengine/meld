@@ -3714,6 +3714,31 @@ impl Resolver {
                     hinted.or_else(|| exports.iter().find(|(idx, _)| *idx != comp_idx))
                 });
 
+                // A core-module or component import has no representation in
+                // a fused core module. Only another input's export of the same
+                // kind may satisfy it; anything else would drop it at exit 0,
+                // and a runtime that must refuse a module-loading import would
+                // never see it (#731).
+                let import_kind = match import.ty {
+                    wasmparser::ComponentTypeRef::Module(_) => {
+                        Some(("core module", wasmparser::ComponentExternalKind::Module))
+                    }
+                    wasmparser::ComponentTypeRef::Component(_) => {
+                        Some(("component", wasmparser::ComponentExternalKind::Component))
+                    }
+                    _ => None,
+                };
+                if let Some((what, kind)) = import_kind
+                    && !resolved.is_some_and(|(_, export)| export.kind == kind)
+                {
+                    return Err(Error::UnsupportedFeature(format!(
+                        "import \"{}\" is a {what} and no other input exports a {what} \
+                             under that name: meld cannot keep a {what} import through \
+                             fusion, and would otherwise drop it (#731)",
+                        import.name
+                    )));
+                }
+
                 if let Some((export_comp_idx, _export)) = resolved {
                     graph.resolved_imports.insert(
                         (comp_idx, import.name.clone()),
