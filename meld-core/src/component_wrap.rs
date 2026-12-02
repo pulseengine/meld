@@ -1363,7 +1363,7 @@ fn assemble_component(
     // cabi_realloc belonging to the component that originally imported it.
     // -----------------------------------------------------------------------
     let mut component_func_idx = count_replayed_funcs(source, &dropped_import_names)?;
-    let mut component_type_idx = count_replayed_types(source);
+    let mut component_type_idx = count_replayed_types(source)?;
     let mut lowered_func_indices: Vec<u32> = Vec::new();
 
     // Source type index → wrapper type index mapping (for recursive type defs).
@@ -2673,220 +2673,55 @@ fn count_replayed_funcs(
     Ok(count)
 }
 
-/// Count total component-level types defined in the replayed depth_0_sections.
+/// How many component-level types the depth-0 replay defines.
 ///
-/// Parses the replayed section bytes to count type allocations:
-/// - ComponentTypeSection (id=7): each entry defines a type
-/// - ComponentAlias (id=6): InstanceExport of kind Type defines a type
-/// - ComponentImport (id=10): imports with Type refs define a type
-fn count_replayed_types(source: &ParsedComponent) -> u32 {
+/// Every type the wrapper defines is numbered after them, so counting too few
+/// makes a lift name an earlier type. The output can still validate: a
+/// `func() -> u32` export then has another function type's signature.
+///
+/// These take a type index: each type section entry, each `type` import
+/// (`eq` or `sub resource`), and each instance-export or outer alias of a
+/// type. The import filter drops only instance imports, so it does not change
+/// this count.
+fn count_replayed_types(source: &ParsedComponent) -> Result<u32> {
     let mut count = 0u32;
     for (section_id, data) in &source.depth_0_sections {
-        match section_id {
-            7 => {
-                // ComponentTypeSection: count is first LEB128 in data
-                if let Some((n, _)) = read_leb128_with_len(data) {
-                    count += n;
-                }
-            }
-            6 => {
-                // ComponentAlias: parse to find Type aliases
-                // Each alias entry may define a type if it's InstanceExport of kind Type
-                count += count_type_aliases_in_section(data);
-            }
-            10 => {
-                // ComponentImport: imports with Type refs define types
-                count += count_type_imports_in_section(data);
-            }
-            _ => {}
-        }
-    }
-    count
-}
-
-/// Count Type aliases in a ComponentAlias section.
-/// Uses wasmparser to parse the section accurately.
-fn count_type_aliases_in_section(data: &[u8]) -> u32 {
-    // Build a minimal component containing just this alias section
-    // and parse it to count Type aliases.
-    // Simpler approach: use wasmparser's SectionLimited reader.
-    // Unfortunately we can't directly construct a reader from raw bytes
-    // without the full component context.
-    //
-    // Alternative: parse the LEB128 count and walk entries manually.
-    // ComponentAlias entries have a tag byte indicating the kind.
-    //
-    // Actually, the simplest approach is to iterate through the source
-    // component's component_aliases and count InstanceExport Type entries
-    // that appear before the first core module. But we don't have a direct
-    // mapping from alias → section.
-    //
-    // For correctness, let's count all InstanceExport Type aliases
-    // in the depth_0_sections by examining the raw bytes.
-    //
-    // Alias section binary format:
-    //   count: u32 (LEB128)
-    //   for each alias:
-    //     sort_byte1: u8 (ComponentExternalKind discriminant)
-    //       0x01=Func, 0x02=Value, 0x03=Type, 0x04=Component, 0x05=Instance
-    //       0x00=Module prefix (followed by sort_byte2=0x11)
-    //     [sort_byte2]: u8 (only if sort_byte1==0x00)
-    //     tag: u8
-    //       0x00 = InstanceExport { instance: u32, name: string }
-    //       0x01 = CoreInstanceExport { kind: u8, instance: u32, name: string }
-    //       0x02 = Outer { count: u32, index: u32 }
-    let mut count = 0u32;
-    let mut pos = 0;
-
-    let (entry_count, bytes_read) = match read_leb128_with_len(&data[pos..]) {
-        Some(v) => v,
-        None => return 0,
-    };
-    pos += bytes_read;
-
-    for _ in 0..entry_count {
-        if pos >= data.len() {
-            break;
-        }
-        // Read sort byte(s) — determines the kind
-        let sort_byte1 = data[pos];
-        pos += 1;
-        if sort_byte1 == 0x00 {
-            // Module prefix: skip sort_byte2
-            if pos >= data.len() {
-                break;
-            }
-            pos += 1; // sort_byte2
-        }
-        let is_type = sort_byte1 == 0x03; // ComponentExternalKind::Type
-
-        if pos >= data.len() {
-            break;
-        }
-        let tag = data[pos];
-        pos += 1;
-
-        match tag {
-            0x00 => {
-                // InstanceExport { instance, name }
-                if let Some((_, n)) = read_leb128_with_len(&data[pos..]) {
-                    pos += n;
-                }
-                if let Some((name_len, n)) = read_leb128_with_len(&data[pos..]) {
-                    pos += n + name_len as usize;
-                }
-                if is_type {
+        let reader = wasmparser::BinaryReader::new(data, 0);
+        if *section_id == wasm_encoder::ComponentSectionId::Type as u8 {
+            let section = wasmparser::ComponentTypeSectionReader::new(reader)
+                .map_err(|e| Error::EncodingError(format!("replay type section: {e}")))?;
+            count += section.count();
+        } else if *section_id == wasm_encoder::ComponentSectionId::Alias as u8 {
+            let section = wasmparser::ComponentAliasSectionReader::new(reader)
+                .map_err(|e| Error::EncodingError(format!("replay alias section: {e}")))?;
+            for alias in section {
+                let alias = alias.map_err(|e| Error::EncodingError(format!("alias entry: {e}")))?;
+                if matches!(
+                    alias,
+                    wasmparser::ComponentAlias::InstanceExport {
+                        kind: wasmparser::ComponentExternalKind::Type,
+                        ..
+                    } | wasmparser::ComponentAlias::Outer {
+                        kind: wasmparser::ComponentOuterAliasKind::Type,
+                        ..
+                    }
+                ) {
                     count += 1;
                 }
             }
-            0x01 => {
-                // CoreInstanceExport { kind, instance, name }
-                if pos < data.len() {
-                    pos += 1; // core ExternalKind byte
+        } else if *section_id == wasm_encoder::ComponentSectionId::Import as u8 {
+            let section = wasmparser::ComponentImportSectionReader::new(reader)
+                .map_err(|e| Error::EncodingError(format!("replay import section: {e}")))?;
+            for entry in section {
+                let entry =
+                    entry.map_err(|e| Error::EncodingError(format!("import entry: {e}")))?;
+                if matches!(entry.ty, wasmparser::ComponentTypeRef::Type(_)) {
+                    count += 1;
                 }
-                if let Some((_, n)) = read_leb128_with_len(&data[pos..]) {
-                    pos += n;
-                }
-                if let Some((name_len, n)) = read_leb128_with_len(&data[pos..]) {
-                    pos += n + name_len as usize;
-                }
-            }
-            0x02 => {
-                // Outer { count, index }
-                if let Some((_, n)) = read_leb128_with_len(&data[pos..]) {
-                    pos += n;
-                }
-                if let Some((_, n)) = read_leb128_with_len(&data[pos..]) {
-                    pos += n;
-                }
-            }
-            _ => break,
-        }
-    }
-
-    count
-}
-
-/// Count Type imports in a ComponentImport section.
-fn count_type_imports_in_section(data: &[u8]) -> u32 {
-    // ComponentImport entries:
-    //   count: u32 (LEB128)
-    //   for each:
-    //     name: ComponentName (encoded as string)
-    //     ty: ComponentTypeRef (tag + index)
-    //
-    // ComponentTypeRef tags (externdesc per binary format spec):
-    //   0x00+0x11 = Module, 0x01 = Func, 0x02 = Value, 0x03 = Type, 0x04 = Component, 0x05 = Instance
-    //
-    // Type imports (tag 0x04) allocate a type index.
-    let mut count = 0u32;
-    let mut pos = 0;
-
-    let (entry_count, bytes_read) = match read_leb128_with_len(&data[pos..]) {
-        Some(v) => v,
-        None => return 0,
-    };
-    pos += bytes_read;
-
-    for _ in 0..entry_count {
-        if pos >= data.len() {
-            break;
-        }
-        // Skip name (component name is a discriminated union: tag + string)
-        // Tag 0x00 = kebab-name, 0x01 = interface-name, etc.
-        // Format: tag:u8, name_len:u32, name_bytes
-        // Actually in practice it's: 0x00 len bytes OR 0x01 len bytes
-        if pos >= data.len() {
-            break;
-        }
-        let _name_tag = data[pos];
-        pos += 1;
-        if let Some((name_len, n)) = read_leb128_with_len(&data[pos..]) {
-            pos += n + name_len as usize;
-        }
-        // Read ComponentTypeRef
-        if pos >= data.len() {
-            break;
-        }
-        let ty_tag = data[pos];
-        pos += 1;
-        // Skip the index (LEB128) and optional bounds for Type
-        if ty_tag == 0x03 {
-            // Type (externdesc 0x03): has bounds tag + index
-            if pos < data.len() {
-                let _bounds_tag = data[pos];
-                pos += 1;
-                if let Some((_, n)) = read_leb128_with_len(&data[pos..]) {
-                    pos += n;
-                }
-            }
-            count += 1;
-        } else {
-            // Other: just an index
-            if let Some((_, n)) = read_leb128_with_len(&data[pos..]) {
-                pos += n;
             }
         }
     }
-
-    count
-}
-
-/// Read a LEB128 u32, returning (value, bytes_consumed).
-fn read_leb128_with_len(data: &[u8]) -> Option<(u32, usize)> {
-    let mut result = 0u32;
-    let mut shift = 0;
-    for (i, &byte) in data.iter().enumerate() {
-        result |= ((byte & 0x7f) as u32) << shift;
-        shift += 7;
-        if byte & 0x80 == 0 {
-            return Some((result, i + 1));
-        }
-        if shift >= 35 {
-            return None;
-        }
-    }
-    None
+    Ok(count)
 }
 
 /// Find a `TaskReturn` entry for a given fused module import.
@@ -4229,7 +4064,7 @@ mod tests {
         let parser = crate::ComponentParser::new();
         let parsed = parser.parse(&bytes).unwrap();
 
-        let count = count_replayed_types(&parsed);
+        let count = count_replayed_types(&parsed).unwrap();
         // hello_c_cli has 14 ComponentType entries + 7 Type aliases = 21 types
         // defined in the interface sections before core modules
         assert_eq!(count, 21, "expected 21 replayed types for hello_c_cli");
