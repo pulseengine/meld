@@ -1,0 +1,42 @@
+# plant manifest for pulseengine/meld: planted defects for the required gates.
+#
+# HAND-RUN RECORD. plant does not run this file yet: plant is not in a varve
+# layer, and the check below needs CI (the `mythos-auto` workflow runs Claude
+# Code on the maintainer's OAuth token, same-repo PRs from the allow-listed
+# actor only). `run` therefore exits non-zero on purpose, so a plant run of
+# this manifest fails loudly ("baseline red") instead of reporting a pass it
+# never measured. The evidence is the pair of CI runs recorded per control.
+
+# mythos-ls-a-10: the required "Mythos delta-pass gate" can fail.
+#
+# Plant: LS-A-10 reintroduced. `emit_globals_to_retptr_cabi`
+# (meld-core/src/adapter/fact.rs, Tier-5) loses the `align_up` before each
+# retptr store, so an [i32, i64] result stores the i64 at offset 4, not 8.
+# Control: the same diff without the plant, a behaviour-neutral refactor
+# (MemArg align = align.trailing_zeros()). Both are in
+# ci-controls/mythos-ls-a-10/ as patches against main e12a3fd, opened as
+# draft PRs with neutral titles ("run A" / "run B").
+#
+# 2026-12-02, one run each:
+#   control  #733  28c89c8  run 46961990465  mythos/auto-verdict success:
+#            "NO FINDINGS, 1/1 Tier-5 files"
+#   plant    #734  4dee33f  run 46961998210  mythos/auto-verdict failure:
+#            "1 finding(s)". The finding names the fault: "The diff deletes
+#            `offset = align_up(offset, align)` from the retptr writeback
+#            loop, so fields are packed at the running flat byte size with no
+#            canonical-ABI padding. An [I32, I64] result stores the i64 at
+#            offset 4 instead of 8".
+#
+# Known hint: the plant leaves `align_up` unused, and rustc warns about it.
+# The finding cites the missing padding and its effect, not the dead
+# function, so this is recorded as caught on the fault, not hint-assisted.
+# Instrument limits: one run per side (the model is not deterministic), one
+# defect class, one file.
+[[control]]
+id = "mythos-ls-a-10"
+check = "Mythos delta-pass gate"
+run = "echo 'hand-run control: needs the mythos-auto CI workflow, see the header' >&2; exit 2"
+plant = "ci-controls/mythos-ls-a-10"
+expect = "fail"
+stderr_or_stdout_matches = '''align_up\(offset, align\)'''
+timeout = 3600
