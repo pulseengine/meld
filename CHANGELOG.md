@@ -4,7 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `--handle-table single` (`FuserConfig::handle_table`, #666): stream and future handles cross fused calls raw, as in 0.67.0, for a runtime that keeps one handle table for the whole fused module. The default, `per-instance`, still refuses them. Sync adapters and async edges pass the handle as one i32. The output carries the `pulseengine:async-edges` section with flags bit 0, even when there are no async edges, so a runtime with per-instance tables (kiln, gust) refuses it at load; the attestation records `handle_table: single`. An async edge now also carries a `borrow` of a resource the callee defines, converted with the callee's `[resource-rep]`.
+
+### Changed
+
+- The `pulseengine:async-edges` section is version 2: a `flags` uleb32 follows the version (bit 0 = single handle table; other bits reserved). The section is written whenever there are async edges or a flag is set. Readers of version 1 refuse it under the unknown-version rule; kiln and gale agreed the layout on #548.
+
 ### Fixed
+
+- An async call between fused components that wit-component routes through its shim (the `canon lower ... async` imported by the fixup module) is fused as an async edge (#666). meld looked for the lowering only in the calling module, missed it, and left the call to the legacy sync-to-async trampoline, which refused it or needed a `[waitable-set-poll]` import. `rust-lowered-send.wasm` from the test corpus now fuses.
 
 - `--component` output lifts a bare (world-level) export with the `memory`, string encoding and `realloc` its source lift names (#486). The bare-export path added `memory` only with a post-return and never `realloc`, so an export taking a string or list was lifted with no options; meld refused its own output with "canonical option `memory` is required". The interface and bare paths now share one realloc resolver.
 

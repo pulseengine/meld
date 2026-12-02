@@ -33,7 +33,10 @@ use wasm_encoder::{Function, Instruction};
 /// `import_field` looks like `[resource-rep]X`, `[resource-new]X`, or
 /// `[resource-drop]X` for resource helpers; otherwise no resource name
 /// is returned.
-fn parse_resource_import(import_module: &str, import_field: &str) -> (String, Option<String>) {
+pub(crate) fn parse_resource_import(
+    import_module: &str,
+    import_field: &str,
+) -> (String, Option<String>) {
     let iface = import_module
         .strip_prefix("[export]")
         .unwrap_or(import_module)
@@ -5402,7 +5405,9 @@ pub(crate) fn collect_indirections(
 /// function imports and records their merged function indices.
 type ResourceImportMap = std::collections::HashMap<(String, String), u32>;
 
-fn build_resource_import_maps(merged: &MergedModule) -> (ResourceImportMap, ResourceImportMap) {
+pub(crate) fn build_resource_import_maps(
+    merged: &MergedModule,
+) -> (ResourceImportMap, ResourceImportMap) {
     use wasm_encoder::EntityType;
     let mut rep_map = std::collections::HashMap::new();
     let mut new_map = std::collections::HashMap::new();

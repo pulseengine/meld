@@ -91,22 +91,31 @@ pub enum EdgeValue {
     /// `len * elem_size` bytes are copied into the receiving component's
     /// memory.
     Bytes { elem_size: u32, align: u32 },
+    /// A `borrow<T>` of a resource the callee defines: the caller's handle,
+    /// converted to the callee's rep with the callee's `[resource-rep]`, as
+    /// the Canonical ABI hands a borrow to the defining component.
+    Borrow,
+    /// A `stream` or `future` handle under a single handle table (#666):
+    /// one i32, passed unchanged.
+    Handle,
 }
 
 impl EdgeValue {
     /// Flat core values this takes.
     pub fn flat_count(self) -> usize {
         match self {
-            EdgeValue::Prim(_) => 1,
+            EdgeValue::Prim(_) | EdgeValue::Borrow | EdgeValue::Handle => 1,
             EdgeValue::Bytes { .. } => 2,
         }
     }
 
     /// The edge value for a component value type, following type aliases;
-    /// `None` for a type increment 2 does not carry.
+    /// `None` for a type meld does not carry. A `stream` or `future` is
+    /// carried only with a single handle table (#666).
     pub fn classify(
         component: &ParsedComponent,
         ty: &crate::parser::ComponentValType,
+        single_handle_table: bool,
     ) -> Option<Self> {
         use crate::parser::{ComponentValType as V, PrimitiveValType as P};
         let size = |p: P| match p {
@@ -147,10 +156,19 @@ impl EdgeValue {
                     }
                     return None;
                 }
+                V::Borrow(_) => return Some(EdgeValue::Borrow),
                 V::Type(idx) => match component.get_type_definition(*idx) {
                     Some(crate::parser::ComponentType {
                         kind: ComponentTypeKind::Defined(d),
                     }) => ty = d,
+                    Some(crate::parser::ComponentType {
+                        kind: ComponentTypeKind::P3Async(desc),
+                    }) if single_handle_table
+                        && (desc.trim().starts_with("stream")
+                            || desc.trim().starts_with("future")) =>
+                    {
+                        return Some(EdgeValue::Handle);
+                    }
                     _ => return None,
                 },
                 _ => return None,
@@ -2601,6 +2619,9 @@ pub struct Resolver {
     /// lands in a different linear memory and must copy, which is the whole
     /// point — the elided copy is the privilege boundary.
     domains: Vec<Vec<usize>>,
+    /// #666: with one handle table for the whole module, a stream or future
+    /// handle crosses a fused edge unchanged, so it is not refused.
+    handle_table: crate::HandleTable,
 }
 
 impl Resolver {
@@ -2610,6 +2631,7 @@ impl Resolver {
             allow_unresolved: true,
             memory_strategy: MemoryStrategy::MultiMemory,
             domains: Vec::new(),
+            handle_table: crate::HandleTable::PerInstance,
         }
     }
 
@@ -2624,6 +2646,12 @@ impl Resolver {
     /// never disagree about what `Auto` means. The strategy matches below
     /// also carry `MultiMemory | Auto` arms as a compiler-enforced
     /// backstop should a future code path bypass this constructor.
+    /// #666: set how stream and future handles cross a fused edge.
+    pub fn with_handle_table(mut self, handle_table: crate::HandleTable) -> Self {
+        self.handle_table = handle_table;
+        self
+    }
+
     /// SR-86: set the memory-domain grouping (internal component indices).
     pub fn with_domains(mut self, domains: Vec<Vec<usize>>) -> Self {
         self.domains = domains;
@@ -2655,6 +2683,7 @@ impl Resolver {
             allow_unresolved: true,
             memory_strategy,
             domains: Vec::new(),
+            handle_table: crate::HandleTable::PerInstance,
         }
     }
 
@@ -2664,6 +2693,7 @@ impl Resolver {
             allow_unresolved: false,
             memory_strategy: MemoryStrategy::MultiMemory,
             domains: Vec::new(),
+            handle_table: crate::HandleTable::PerInstance,
         }
     }
 
@@ -2957,7 +2987,9 @@ impl Resolver {
         let edges = Self::refuse_async_lowered_edges(components, &graph)?;
         Self::refuse_async_lift_mismatch(components, &graph)?;
         Self::refuse_unlifted_callee_export(components, &graph)?;
-        Self::refuse_stream_future_across_fused_edge(components, &graph)?;
+        if self.handle_table == crate::HandleTable::PerInstance {
+            Self::refuse_stream_future_across_fused_edge(components, &graph)?;
+        }
         self.extract_async_edges(components, &mut graph, edges)?;
 
         Ok(graph)
@@ -3217,13 +3249,61 @@ impl Resolver {
         let mut edges: Vec<(usize, u32)> = Vec::new();
         let mut on_edge: HashSet<(usize, u32)> = HashSet::new();
         for (idx, site) in graph.adapter_sites.iter().enumerate() {
-            let Some(list) = async_imports.get(&(site.from_component, site.from_module)) else {
-                continue;
-            };
-            if let Some((u, world)) = list
-                .iter()
-                .find(|(u, world)| names_match(u, *world, &site.import_module, &site.import_name))
+            // The lowering is usually imported by the calling module itself.
+            // When wit-component routes the call through its shim (an
+            // indirect call through a table the fixup module fills), the
+            // `canon lower` is imported by the fixup module instead, under a
+            // numeric name, and only its display names identify the call
+            // (#666). Display names come from the lowering itself, so a match
+            // in another module of the same component is the same call.
+            let same_module = async_imports
+                .get(&(site.from_component, site.from_module))
+                .and_then(|list| {
+                    list.iter().find(|(u, world)| {
+                        names_match(u, *world, &site.import_module, &site.import_name)
+                    })
+                });
+            // Only a call the calling module does not lower itself can be
+            // shim-routed: a module that imports any `canon lower` (sync
+            // included) under the site's core names is that lowering's caller,
+            // whatever the names collide with elsewhere (Mythos #730).
+            let lowered_here = graph.unresolved_imports.iter().any(|u| {
+                u.component_idx == site.from_component
+                    && u.module_idx == site.from_module
+                    && u.lower_core_func.is_some()
+                    && u.module_name == site.import_module
+                    && u.field_name == site.import_name
+            });
+            let mut shim_candidates: Vec<(usize, &(&UnresolvedImport, bool))> =
+                if same_module.is_some() || lowered_here {
+                    Vec::new()
+                } else {
+                    async_imports
+                        .iter()
+                        .filter(|((c, m), _)| *c == site.from_component && *m != site.from_module)
+                        .flat_map(|((_, m), list)| list.iter().map(move |e| (*m, e)))
+                        .filter(|(_, (u, _))| {
+                            u.display_module.as_deref() == Some(site.import_module.as_str())
+                                && u.display_field.as_deref() == Some(site.import_name.as_str())
+                        })
+                        .collect()
+                };
+            // `async_imports` is a HashMap: pick by module index, and refuse
+            // two different lowerings behind one name rather than guess.
+            shim_candidates.sort_by_key(|(m, _)| *m);
+            if shim_candidates
+                .windows(2)
+                .any(|w| w[0].1.0.lower_core_func != w[1].1.0.lower_core_func)
             {
+                return Err(Error::UnsupportedFeature(format!(
+                    "component {} calls `{}::{}`, and more than one async lowering in its other \
+                     core modules carries that name; meld cannot tell which one the call is \
+                     routed to (#666)",
+                    site.from_component, site.import_module, site.import_name
+                )));
+            }
+            let via_shim = shim_candidates.first().map(|(_, e)| *e);
+            if let Some((u, world)) = same_module.or(via_shim) {
                 let Some(lower) = u.lower_core_func.filter(|_| !*world) else {
                     return Err(Error::UnsupportedFeature(format!(
                         "component {} calls the world-level function `{}` with the async \
@@ -3371,7 +3451,8 @@ impl Resolver {
             else {
                 return Err(refuse("the callee's function type could not be resolved"));
             };
-            let classify = |v: &ComponentValType| EdgeValue::classify(callee, v);
+            let single = self.handle_table == crate::HandleTable::Single;
+            let classify = |v: &ComponentValType| EdgeValue::classify(callee, v, single);
             let params: Option<Vec<_>> = params.iter().map(|(_, v)| classify(v)).collect();
             let result = match results.as_slice() {
                 [] => Some(None),
@@ -3380,10 +3461,11 @@ impl Resolver {
             };
             let (Some(params), Some(result)) = (params, result) else {
                 return Err(refuse(
-                    "meld carries primitives, UTF-8 strings and lists of primitives, and at \
-                     most one result, on an async edge so far; records, variants, nested \
-                     lists, resources and other types need copy adapters that are not \
-                     implemented yet",
+                    "meld carries primitives, UTF-8 strings, lists of primitives, borrowed \
+                     resources and (with --handle-table single) stream and future handles, \
+                     and at most one result, on an async edge so far; records, variants, \
+                     nested lists, owned resources and other types need copy adapters that \
+                     are not implemented yet",
                 ));
             };
             if params.iter().map(|p| p.flat_count()).sum::<usize>() > 4 {

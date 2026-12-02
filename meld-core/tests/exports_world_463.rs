@@ -905,7 +905,9 @@ fn across_the_whole_corpus_a_world_keeps_what_its_imports_and_resources_need() {
 /// than emit an invalid adapter (#680). `map` needs the component-model map
 /// feature, which meld's parser does not enable (#567).
 const STREAM_OR_FUTURE: &str = "and its signature carries a";
-const TASK_RETURN_SHAPE: &str = "returns through a task.return shim";
+/// #666: a call wit-component routes through its shim is an async edge now,
+/// and the edge refuses the value types it does not carry yet.
+const ASYNC_EDGE_TYPES: &str = "on an async edge so far";
 const EXPECTED_REFUSALS: &[(&str, &str)] = &[
     ("cancel-import.wasm", STREAM_OR_FUTURE),
     ("future-cancel-read.wasm", STREAM_OR_FUTURE),
@@ -922,8 +924,7 @@ const EXPECTED_REFUSALS: &[(&str, &str)] = &[
     ("ping-pong.wasm", STREAM_OR_FUTURE),
     ("rust-async-and-block-on.wasm", STREAM_OR_FUTURE),
     ("rust-cancel-wake.wasm", STREAM_OR_FUTURE),
-    ("rust-lowered-send.wasm", TASK_RETURN_SHAPE),
-    ("rust-spawn-and-await.wasm", TASK_RETURN_SHAPE),
+    ("rust-spawn-and-await.wasm", ASYNC_EDGE_TYPES),
     ("simple-future.wasm", STREAM_OR_FUTURE),
     ("simple-stream-payload.wasm", STREAM_OR_FUTURE),
     ("stream-to-futures-stream.wasm", STREAM_OR_FUTURE),

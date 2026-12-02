@@ -10,10 +10,13 @@
 //! `[task-return]` to the edge's return adapter.
 //!
 //! The byte layout is the seam agreed with kiln on meld#548
-//! (seam `meld-kiln/async-edges`, decided 2026-11-25):
+//! (seam `meld-kiln/async-edges`, decided 2026-11-25; `flags` added in v2 by
+//! seam `meld-kiln/async-edges-flags`, decided 2026-12-01):
 //!
 //! ```text
-//! version            uleb32 = 1
+//! version            uleb32 = 2
+//! flags              uleb32   minimal encoding; bit 0 = single handle table
+//!                             (#666), bits 1-31 reserved and 0
 //! max_edges          uleb32 = edge_count
 //! max_subtasks       uleb32 > 0   per instance
 //! max_waitable_sets  uleb32 > 0   per instance
@@ -37,6 +40,10 @@
 //!
 //! A name is a uleb32 byte length followed by UTF-8.
 //!
+//! The section is written when there are edges or a flag is set, so a
+//! single-handle-table fusion always carries the bit even with no edges: a
+//! runtime with per-instance handle tables refuses it at load.
+//!
 //! An edge carries primitives, UTF-8 strings and lists of primitives, at most
 //! four flat parameter values (so both sides pass them flat) and at most one
 //! result. A string or list is copied: the start adapter allocates in the
@@ -55,7 +62,11 @@ use wasm_encoder::{Function, Instruction, MemArg, ValType};
 pub const SECTION_NAME: &str = "pulseengine:async-edges";
 
 /// The section format version this meld writes.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
+
+/// `flags` bit 0: stream and future handles cross fused boundaries raw, so
+/// the runtime must keep one handle table for the whole module (#666).
+pub const FLAG_SINGLE_HANDLE_TABLE: u32 = 1;
 
 /// Prefix of every per-edge export name.
 pub const EXPORT_PREFIX: &str = "pulseengine:async-edge/";
@@ -110,6 +121,8 @@ pub struct EdgeRecord {
 pub struct AsyncEdgePlan {
     pub edges: Vec<EdgeRecord>,
     pub bounds: AsyncBounds,
+    /// The section's `flags` word.
+    pub flags: u32,
 }
 
 fn flat(p: PrimitiveValType) -> ValType {
@@ -153,12 +166,14 @@ pub fn emit_adapters(
     components: &[ParsedComponent],
     graph: &DependencyGraph,
     bounds: AsyncBounds,
+    flags: u32,
 ) -> Result<AsyncEdgePlan> {
     let mut plan = AsyncEdgePlan {
         edges: Vec::new(),
         bounds,
+        flags,
     };
-    if graph.async_edges.is_empty() {
+    if graph.async_edges.is_empty() && flags == 0 {
         return Ok(plan);
     }
     for (name, v) in [
@@ -329,9 +344,66 @@ fn emit_one(
         None
     };
 
+    // A borrow of a resource the callee defines reaches the callee as its rep
+    // (Canonical ABI `lift_borrow`), so the start adapter calls the callee's
+    // `[resource-rep]` on the caller's handle, as the sync adapters do.
+    let (rep_imports, _) = crate::adapter::fact::build_resource_import_maps(merged);
+    let mut borrow_reps: Vec<u32> = Vec::new();
+    let mut flat_pos = 0u32;
+    for v in &edge.params {
+        if matches!(v, EdgeValue::Borrow) {
+            let op = site
+                .requirements
+                .resource_params
+                .iter()
+                .find(|op| op.flat_idx == flat_pos && !op.is_owned)
+                .ok_or_else(|| {
+                    refuse(format!(
+                        "the borrowed resource at flat parameter {flat_pos} has no resolved \
+                         [resource-rep]"
+                    ))
+                })?;
+            if !op.callee_defines_resource || op.caller_already_converted {
+                return Err(refuse(
+                    "a borrowed resource the callee does not define crosses the edge; only a \
+                     borrow of the callee's own resource is carried so far"
+                        .into(),
+                ));
+            }
+            // Matched by resource name only, as the sync bridge's
+            // `caller_has_ht` does: the interface can differ through `use`.
+            if let (_, Some(rn)) =
+                crate::adapter::fact::parse_resource_import(&op.import_module, &op.import_field)
+                && merged
+                    .handle_tables
+                    .keys()
+                    .any(|(c, _, r)| *c == caller && *r == rn)
+            {
+                return Err(refuse(
+                    "the caller keeps a handle table for the borrowed resource, which an async \
+                     edge does not bridge yet"
+                        .into(),
+                ));
+            }
+            let rep = rep_imports
+                .get(&(op.import_module.clone(), op.import_field.clone()))
+                .copied()
+                .ok_or_else(|| {
+                    refuse(format!(
+                        "the callee's {}::{} import was not emitted",
+                        op.import_module, op.import_field
+                    ))
+                })?;
+            borrow_reps.push(rep);
+        }
+        flat_pos += v.flat_count() as u32;
+    }
+    let mut borrow_reps = borrow_reps.into_iter();
+
     // Start adapter: params (strings and lists copied into the callee's
-    // memory with the callee's realloc) -> [async-lift] -> the packed i32,
-    // unchanged.
+    // memory with the callee's realloc; borrows converted to the callee's
+    // rep; stream and future handles unchanged) -> [async-lift] -> the
+    // packed i32, unchanged.
     let start_ty = merger::Merger::find_or_add_type(&mut merged.types, &params, &[ValType::I32]);
     let n_copies = edge.params.iter().filter(|v| is_bytes(v)).count() as u32;
     let mut start = Function::new([(n_copies, ValType::I32)]);
@@ -340,7 +412,16 @@ fn emit_one(
     let mut args: Vec<u32> = Vec::new();
     for v in &edge.params {
         match *v {
-            EdgeValue::Prim(_) => {
+            EdgeValue::Prim(_) | EdgeValue::Handle => {
+                args.push(slot);
+                slot += 1;
+            }
+            EdgeValue::Borrow => {
+                start.instruction(&Instruction::LocalGet(slot));
+                start.instruction(&Instruction::Call(
+                    borrow_reps.next().expect("one rep per borrow"),
+                ));
+                start.instruction(&Instruction::LocalSet(slot));
                 args.push(slot);
                 slot += 1;
             }
@@ -394,6 +475,15 @@ fn emit_one(
             ret.instruction(&Instruction::LocalGet(0));
             ret.instruction(&Instruction::LocalGet(1));
             ret.instruction(&store(p, memory));
+        }
+        Some(EdgeValue::Handle) => {
+            let memory = caller_mem.expect("resolved for retptr");
+            ret.instruction(&Instruction::LocalGet(0));
+            ret.instruction(&Instruction::LocalGet(1));
+            ret.instruction(&store(PrimitiveValType::U32, memory));
+        }
+        Some(EdgeValue::Borrow) => {
+            return Err(refuse("a function result cannot be a borrow".into()));
         }
         Some(EdgeValue::Bytes { elem_size, align }) => {
             let memory = caller_mem.expect("resolved for retptr");
@@ -453,6 +543,7 @@ fn emit_one(
 fn flat_of(v: EdgeValue) -> Vec<ValType> {
     match v {
         EdgeValue::Prim(p) => vec![flat(p)],
+        EdgeValue::Borrow | EdgeValue::Handle => vec![ValType::I32],
         EdgeValue::Bytes { .. } => vec![ValType::I32, ValType::I32],
     }
 }
@@ -523,13 +614,15 @@ impl AsyncEdgePlan {
         Ok(())
     }
 
-    /// The `pulseengine:async-edges` payload; `None` when there are no edges.
+    /// The `pulseengine:async-edges` payload; `None` when there are no edges
+    /// and no flag is set.
     pub fn section_bytes(&self) -> Option<Vec<u8>> {
-        if self.edges.is_empty() {
+        if self.edges.is_empty() && self.flags == 0 {
             return None;
         }
         let mut out = Vec::new();
         uleb(&mut out, VERSION);
+        uleb(&mut out, self.flags);
         uleb(&mut out, self.edges.len() as u32);
         uleb(&mut out, self.bounds.subtasks);
         uleb(&mut out, self.bounds.waitable_sets);
@@ -603,7 +696,31 @@ mod tests {
     }
 
     #[test]
-    fn no_edges_means_no_section() {
+    fn no_edges_and_no_flags_means_no_section() {
         assert_eq!(AsyncEdgePlan::default().section_bytes(), None);
+    }
+
+    /// kiln's ask on meld#548: the flag alone writes the section, with a
+    /// one-byte canonical `flags`, the bounds and zero edges and types.
+    #[test]
+    fn the_single_table_flag_alone_writes_the_section() {
+        let plan = AsyncEdgePlan {
+            flags: FLAG_SINGLE_HANDLE_TABLE,
+            ..AsyncEdgePlan::default()
+        };
+        let b = AsyncBounds::default();
+        assert_eq!(
+            plan.section_bytes(),
+            Some(vec![
+                2, // version
+                1, // flags, single byte
+                0, // max_edges
+                b.subtasks as u8,
+                b.waitable_sets as u8,
+                b.events_per_set as u8,
+                0, // edge_count
+                0, // type_count
+            ])
+        );
     }
 }
