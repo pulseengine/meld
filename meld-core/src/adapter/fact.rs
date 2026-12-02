@@ -13617,7 +13617,6 @@ impl FactStyleGenerator {
         let mut offset = 0u32;
         for (global_idx, val_ty) in result_globals {
             let (size, align) = natural(val_ty);
-            offset = align_up(offset, align);
             body.instruction(&Instruction::LocalGet(retptr_local));
             body.instruction(&Instruction::GlobalGet(*global_idx));
             let mem_arg = wasm_encoder::MemArg {
