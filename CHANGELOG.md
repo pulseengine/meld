@@ -4,9 +4,20 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `--handle-table single` (`FuserConfig::handle_table`, #666): stream and future handles cross fused calls raw, as in 0.67.0, for a runtime that keeps one handle table for the whole fused module. The default, `per-instance`, still refuses them. Sync adapters and async edges pass the handle as one i32. The output carries the `pulseengine:async-edges` section with flags bit 0, even when there are no async edges, so a runtime with per-instance tables (kiln, gust) refuses it at load; the attestation records `handle_table: single`. An async edge now also carries a `borrow` of a resource the callee defines, converted with the callee's `[resource-rep]`.
+
+### Changed
+
+- The `pulseengine:async-edges` section is version 2: a `flags` uleb32 follows the version (bit 0 = single handle table; other bits reserved). The section is written whenever there are async edges or a flag is set. Readers of version 1 refuse it under the unknown-version rule; kiln and gale agreed the layout on #548.
+
 ### Fixed
 
+- An async call between fused components that wit-component routes through its shim (the `canon lower ... async` imported by the fixup module) is fused as an async edge (#666). meld looked for the lowering only in the calling module, missed it, and left the call to the legacy sync-to-async trampoline, which refused it or needed a `[waitable-set-poll]` import. `rust-lowered-send.wasm` from the test corpus now fuses.
+
 - `--component` output lifts a bare (world-level) export with the `memory`, string encoding and `realloc` its source lift names (#486). The bare-export path added `memory` only with a post-return and never `realloc`, so an export taking a string or list was lifted with no options; meld refused its own output with "canonical option `memory` is required". The interface and bare paths now share one realloc resolver.
+- The `--component` wrapper counts every type in the component's leading type, import and alias sections (those before its first core module or nested component). The old count skipped outer type aliases (`alias outer 0 ... (type)`), and lost its place after a `(sub resource)` type import that another type import followed. A lift could then name an earlier type. When that type had the same core signature, the output still validated, at exit 0: an export `func() -> u32` became `func() -> s32`. The count now reads the sections with wasmparser, and a section it cannot read is an error. A component whose export uses a type defined after an outer type alias also needs the parser to give that alias a type index. `meld-core/tests/component_replayed_type_count.rs` runs the fused components.
 - An `[async-lower]` call between fused components that reaches its `canon lower` through wit-component's shim and fixup modules is now an async edge (#680). wit-component takes that route whenever the lowering needs the caller's memory, for example for a result. meld looked for the lowering only on the calling module's own import, missed it, and generated the adapter for a sync caller, so the caller read the callee's result as its subtask status and nothing was written to its return pointer. When the callee had one `i32` result and some component imported `[waitable-set-poll]`, as wit-bindgen guests do, this validated at exit 0; otherwise a later check usually refused it. In the wit-bindgen fixture `simple-import-params-results`, three of five async calls were wired this way; all five are now edges. `rust-lowered-send` now fuses, and `rust-spawn-and-await` is refused for the types its call carries. A cross-component call whose import is named `[async-lower]...` but whose lowering meld cannot trace is now refused. `meld-core/tests/async_lower_shim_680.rs` runs both shim layouts (wit-component 0.243 and 0.263): `run()` gives status 2 and result 42, where it gave status 42 and no result before.
 
 ## [0.73.0] - 2026-11-28

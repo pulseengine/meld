@@ -164,8 +164,10 @@ jobs:
             echo "reason=$(printf '%s\n' "$out" | sed -n 2p)"
           } >> "$GITHUB_OUTPUT"
 
+      # Fork PRs get a read-only token, which cannot comment (meld#719); the
+      # status goes to the job summary there instead, below.
       - name: Post / refresh sticky comment
-        if: steps.detect.outputs.tier5_touched == 'true'
+        if: steps.detect.outputs.tier5_touched == 'true' && github.event.pull_request.head.repo.full_name == github.repository
         uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3
         with:
           header: mythos-gate
@@ -194,6 +196,25 @@ jobs:
             (CABI alignment padding in async-lift retptr writeback) lived in
             the callback emitter from #128 for six releases before the v0.8.0
             pre-release Mythos pass found it.
+
+      - name: Write the status to the job summary (fork PRs)
+        if: steps.detect.outputs.tier5_touched == 'true' && github.event.pull_request.head.repo.full_name != github.repository
+        env:
+          FILES: ${{ steps.detect.outputs.files }}
+          PASS: ${{ steps.decide.outputs.pass }}
+          REASON: ${{ steps.decide.outputs.reason }}
+        run: |
+          {
+            echo "## Mythos delta-pass gate"
+            echo
+            echo "Tier-5 files touched:"
+            echo
+            printf '%s\n' "$FILES" | sed 's/^/    /'
+            echo
+            if [ "$PASS" = true ]; then echo "Status: pass. $REASON"; else echo "Status: not cleared. $REASON"; fi
+            echo
+            echo "Fork PRs get no automatic review (no secrets). A maintainer clears the gate with \`mythos-pass-done\` after a Mythos pass on the head commit."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Fail unless the auto verdict or the override clears this commit
         if: >-

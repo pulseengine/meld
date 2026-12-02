@@ -905,6 +905,8 @@ fn across_the_whole_corpus_a_world_keeps_what_its_imports_and_resources_need() {
 /// `map` needs the component-model map feature, which meld's parser does not
 /// enable (#567).
 const STREAM_OR_FUTURE: &str = "and its signature carries a";
+/// #666: a call wit-component routes through its shim is an async edge now,
+/// and the edge refuses the value types it does not carry yet.
 const ASYNC_EDGE_TYPES: &str = "on an async edge so far";
 const EXPECTED_REFUSALS: &[(&str, &str)] = &[
     ("cancel-import.wasm", STREAM_OR_FUTURE),

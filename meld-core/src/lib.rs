@@ -282,6 +282,15 @@ pub struct FuserConfig {
     /// `--component`.
     pub memory_page_size: MemoryPageSize,
 
+    /// How stream and future handles cross a fused boundary (#666). Default
+    /// [`HandleTable::PerInstance`]: meld refuses a stream or future across a
+    /// fused edge, because the receiver's handle table differs from the
+    /// sender's. [`HandleTable::Single`] passes the handle raw, which is
+    /// sound only on a runtime that keeps one handle table for the whole
+    /// module; the `pulseengine:async-edges` section then carries flags bit 0
+    /// so a per-instance runtime refuses the module at load.
+    pub handle_table: HandleTable,
+
     /// Validate the fused output before returning it (#545). Default `true`:
     /// [`Fuser::fuse`] and [`Fuser::fuse_with_stats`] return
     /// [`Error::InvalidOutput`] instead of bytes that fail validation, so a
@@ -337,6 +346,36 @@ impl MemoryPageSize {
     }
 }
 
+/// How stream and future handles cross a fused boundary (#666).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HandleTable {
+    /// Each component instance has its own handle table (the Component
+    /// Model's semantics); a stream or future across a fused edge is refused.
+    #[default]
+    PerInstance,
+    /// The runtime keeps one handle table for the whole fused module, so a
+    /// handle crosses a fused edge unchanged.
+    Single,
+}
+
+impl HandleTable {
+    /// The CLI / attestation spelling.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            HandleTable::PerInstance => "per-instance",
+            HandleTable::Single => "single",
+        }
+    }
+
+    /// The `pulseengine:async-edges` `flags` bits this mode sets.
+    pub fn async_edge_flags(self) -> u32 {
+        match self {
+            HandleTable::PerInstance => 0,
+            HandleTable::Single => async_edges::FLAG_SINGLE_HANDLE_TABLE,
+        }
+    }
+}
+
 /// Which exports the fused core module keeps (#463).
 ///
 /// The export list only: function bodies stay, so a downstream tool
@@ -388,6 +427,7 @@ impl Default for FuserConfig {
             opaque_resources: Vec::new(),
             export_policy: ExportPolicy::All,
             memory_page_size: MemoryPageSize::Page,
+            handle_table: HandleTable::PerInstance,
             validate_output: true,
         }
     }
@@ -1676,7 +1716,8 @@ impl Fuser {
             self.components.len()
         );
         let resolver = Resolver::with_strategy(self.config.memory_strategy)
-            .with_domains(self.component_domains());
+            .with_domains(self.component_domains())
+            .with_handle_table(self.config.handle_table);
         let graph = resolver.resolve_with_hints(&self.components, &self.wiring_hints)?;
         stats.imports_resolved = graph.resolved_imports.len();
 
@@ -1827,6 +1868,7 @@ impl Fuser {
             &self.components,
             &graph,
             self.config.async_bounds,
+            self.config.handle_table.async_edge_flags(),
         )?;
 
         // Step 3: Generate adapters
@@ -3404,7 +3446,8 @@ impl Fuser {
             opaque_resources: _,
             // ADR-10 step 3: written into the `pulseengine:async-edges` section,
             // which carries them itself when present (as the signature manifest
-            // carries its own version) and is absent when there are no edges.
+            // carries its own version) and is absent when there are no edges
+            // and no flag (`handle_table`) is set.
             async_bounds: _,
             // #463: the export policy) changes what the artifact exports, so a
             // reader holding only the artifact needs to know the shorter list
@@ -3415,6 +3458,10 @@ impl Fuser {
             // load it. Recorded only when not the default (byte-identical
             // default records), in the wsc build too.
             memory_page_size,
+            // #666: changes which runtime may load the artifact. Recorded only
+            // when not the default (byte-identical default records). The
+            // async-edges section carries it too, for the loader.
+            handle_table,
             // #545: NOT a build parameter. Validation never changes the bytes:
             // with it on, the artifact either exists and is valid or does not
             // exist; with it off, a valid artifact is byte-identical. And
@@ -3439,6 +3486,8 @@ impl Fuser {
                 .then(|| export_policy.as_str().to_string()),
             memory_page_size: (*memory_page_size != MemoryPageSize::Page)
                 .then(|| memory_page_size.bytes()),
+            handle_table: (*handle_table != HandleTable::PerInstance)
+                .then(|| handle_table.as_str().to_string()),
         }
     }
 

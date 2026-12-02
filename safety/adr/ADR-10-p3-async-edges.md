@@ -130,6 +130,14 @@ versions are refused), then counts, then length-prefixed UTF-8 names and u32
 indices. kiln-decoder already parses this format in no_std. CBOR would add a
 parser to the trusted code base for no gain.
 
+**Version 2 (2026-12-01, meld#548 seam `meld-kiln/async-edges-flags`).** A
+`flags` uleb32 follows the version, in minimal encoding. Bit 0 marks a
+single-handle-table fusion (`--handle-table single`, #666): stream and future
+handles cross fused calls raw, so only a runtime with one handle table for the
+whole module may load it. Bits 1-31 are reserved and 0. The section is written
+whenever there are edges or a flag is set. kiln and gust read version 2 only
+and refuse bit 0, a reserved bit or a non-canonical uleb.
+
 **Three consumers.**
 - **kiln interpreter.** It resolves the named exports at load.
 - **loom.** It must keep the section and every named export intact. A fixture

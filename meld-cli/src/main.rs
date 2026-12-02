@@ -43,6 +43,15 @@ struct Cli {
     command: Option<Commands>,
 }
 
+/// `--handle-table` (#666). A one-byte value keeps `Commands::Fuse` small.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum HandleTableArg {
+    /// Each component keeps its own handle table (the default).
+    PerInstance,
+    /// One handle table for the whole fused module.
+    Single,
+}
+
 #[derive(Subcommand)]
 enum Commands {
     /// Fuse multiple WebAssembly components into a single module
@@ -291,6 +300,18 @@ enum Commands {
         )]
         memory_page_size: String,
 
+        /// How stream and future handles cross a fused boundary (#666).
+        ///
+        /// `per-instance` (default): each component keeps its own handle
+        /// table, so meld refuses a stream or future across a fused call.
+        /// `single`: the handle is passed raw, which is sound only on a runtime
+        /// that keeps one handle table for the whole fused module. The output
+        /// then carries a `pulseengine:async-edges` section with flags bit 0, so
+        /// a runtime with per-instance tables (kiln, gust) refuses it at load.
+        /// Recorded in the attestation when not the default.
+        #[arg(long, value_name = "MODE", value_enum, default_value_t = HandleTableArg::PerInstance)]
+        handle_table: HandleTableArg,
+
         /// Write a JSON import map to the given path (for synth/kiln integration).
         ///
         /// Per function import: `index`, `kind`, `module`, `name`, plus (schema
@@ -407,6 +428,7 @@ fn main() -> Result<()> {
             domain,
             exports,
             memory_page_size,
+            handle_table,
         }) => {
             fuse_command(
                 inputs,
@@ -437,6 +459,7 @@ fn main() -> Result<()> {
                 emit_import_map,
                 opaque_rep,
                 memory_page_size,
+                handle_table,
             )?;
         }
 
@@ -564,6 +587,7 @@ fn fuse_command(
     emit_import_map: Option<String>,
     opaque_rep: Vec<String>,
     memory_page_size: String,
+    handle_table: HandleTableArg,
 ) -> Result<()> {
     println!(
         "Meld v{} - Static Component Fusion",
@@ -755,6 +779,17 @@ fn fuse_command(
         );
     }
 
+    let handle_table = if handle_table == HandleTableArg::Single {
+        println!(
+            "Single handle table (--handle-table single): stream and future handles cross \
+             fused calls raw; the output needs a runtime with one handle table for the \
+             whole module"
+        );
+        meld_core::HandleTable::Single
+    } else {
+        meld_core::HandleTable::PerInstance
+    };
+
     let config = FuserConfig {
         profile,
         memory_strategy,
@@ -773,6 +808,7 @@ fn fuse_command(
         domains,
         export_policy,
         memory_page_size,
+        handle_table,
         // #545: validation runs inside the library, so the CLI's decision
         // (on by default, `--validate` forces, `--no-validate` opts out) is
         // handed to it here instead of being re-implemented after the fuse.
