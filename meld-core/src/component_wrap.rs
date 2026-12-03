@@ -2085,6 +2085,23 @@ fn assemble_component(
         }
 
         let interface_name = &comp_export.name;
+        // The fused module names an exported interface's functions
+        // `{iface}#{func}`; a function exported under any other core name is
+        // found by nothing below. Refuse instead of dropping it at exit 0.
+        let matched: Vec<&str> = interface_exports
+            .get(interface_name)
+            .map(|f| f.iter().map(|i| i.func_name.as_str()).collect())
+            .unwrap_or_default();
+        if let Some(missing) = instance_func_names(source, comp_export.index)
+            .into_iter()
+            .find(|n| !matched.contains(&n.as_str()))
+        {
+            return Err(Error::EncodingError(format!(
+                "--component: exported interface `{interface_name}` has a function \
+                 `{missing}` with no core export named `{interface_name}#{missing}` in \
+                 the fused module; meld cannot lift it and refuses rather than drop it"
+            )));
+        }
         let funcs = match interface_exports.get(interface_name) {
             Some(f) => f,
             None => continue,
@@ -3470,6 +3487,51 @@ fn follow_export_aliases(c: &ParsedComponent, mut t: u32) -> u32 {
 /// re-exports and from there to the argument, so wit-component's dedupe
 /// suffixes (`sensor-frame0`) never leak into the output. Export-alias hops
 /// (`(type (eq N))`) are followed on both sides. Empty for any other shape.
+/// The function names an exported component instance carries: the `Func`
+/// entries of an inline instance, or the `Func` exports of the sub-component
+/// an instantiation instantiates. Empty for an imported or aliased instance
+/// (a re-export meld does not lift) and whenever the shape is not one of
+/// those two.
+fn instance_func_names(source: &ParsedComponent, instance_index: u32) -> Vec<String> {
+    let Some(parser::ComponentInstanceDef::Instance(i)) =
+        source.component_instance_def(instance_index)
+    else {
+        return Vec::new();
+    };
+    match source.component_instances.get(*i) {
+        Some(parser::ComponentLevelInstance::FromExports(entries)) => entries
+            .iter()
+            .filter(|(_, kind, _)| *kind == wasmparser::ComponentExternalKind::Func)
+            .map(|(name, _, _)| name.clone())
+            .collect(),
+        Some(parser::ComponentLevelInstance::Instantiate {
+            component_index, ..
+        }) => {
+            // Same index-space caveat as `interface_type_args`.
+            if source
+                .imports
+                .iter()
+                .any(|imp| matches!(imp.ty, wasmparser::ComponentTypeRef::Component(_)))
+            {
+                return Vec::new();
+            }
+            source
+                .sub_components
+                .get(*component_index as usize)
+                .map(|nested| {
+                    nested
+                        .exports
+                        .iter()
+                        .filter(|e| e.kind == wasmparser::ComponentExternalKind::Func)
+                        .map(|e| e.name.clone())
+                        .collect()
+                })
+                .unwrap_or_default()
+        }
+        None => Vec::new(),
+    }
+}
+
 fn interface_type_args(source: &ParsedComponent, instance_index: u32) -> Vec<(String, u32)> {
     let Some(parser::ComponentInstanceDef::Instance(i)) =
         source.component_instance_def(instance_index)

@@ -2356,3 +2356,16 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-12-03T09:00:00Z
+  - id: SWV-163
+    type: sw-verification
+    title: "Verification of SR-153: an unmappable interface export is refused"
+    status: implemented
+    release: v0.75.0
+    description: "meld-core/tests/component_iface_export_drop.rs: the interface `my:i/api` with a string-taking `len` whose core function is exported plainly as `len` is refused under --memory multi and shared, with an error naming `my:i/api` and `len` (the unfused component returns 5); exported as `my:i/api#len`, it fuses and the fused component returns 5 under both. Potency: with meld-core/src/component_wrap.rs at main 369286d, the refusal test fails (the fusion succeeds with no exports) and the control passes."
+    links:
+      - type: verifies
+        target: SR-153
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-03T21:00:00Z
