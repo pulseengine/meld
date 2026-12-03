@@ -2268,7 +2268,7 @@ artifacts:
   - id: SWV-156
     type: sw-verification
     title: "Verification of SR-146: bare export lift options in --component output"
-    status: implemented
+    status: verified
     release: v0.74.0
     description: "meld-core/tests/component_bare_export_lift_486.rs fuses the #486 reproduction, a component whose bare export len: func(s: string) -> u32 lifts with memory and realloc, with --component under --memory multi and shared, instantiates the unfused source and each output with wasmtime's component API and requires len(\"hello\") == 5 in all three. Potency: against main's component_wrap.rs the multi-memory fusion fails output validation with \"canonical option `memory` is required\", the #486 error."
     links:
@@ -2281,7 +2281,7 @@ artifacts:
   - id: SWV-157
     type: sw-verification
     title: "Verification of SR-147: the single-handle-table opt-in"
-    status: implemented
+    status: verified
     release: v0.74.0
     description: "meld-core/tests/stream_future_edge_666.rs: with HandleTable::Single the stream and future fixtures fuse, validate and carry a section starting [2, 1]; the edge-less scalar fixture writes exactly [2, 1, 0, 8, 4, 16, 0, 0] under Single and no section by default; the attestation names handle_table: single only under Single. The async_edges unit test checks the same bytes from the plan. Potency: emitting flags 0 for Single turns two tests red; keeping the refusal under Single turns one red. meld-core/tests/async_edge_borrow_730.rs (from the Mythos pass on #730) runs the fused output under wasmtime with probe imports: a borrow at flat position 0, after a string, after a u32 and after a stream reaches the callee as its rep through the same [resource-rep] import the sync adapter uses; a stream handle passes raw; the return adapter writes only into the caller's memory; a zero bound with only the flag set is refused. Manual acceptance on the reporter's com3 + position-server3 pair (not committed; permission asked on #666): fuses under --memory multi --handle-table single and validates; the get-result edge converts self with the callee's [resource-rep] and stores the stream handle at the caller's retptr in the caller's memory."
     links:
@@ -2294,7 +2294,7 @@ artifacts:
   - id: SWV-158
     type: sw-verification
     title: "Verification of SR-148: shim-routed async lowering is an async edge"
-    status: implemented
+    status: verified
     release: v0.74.0
     description: "meld-core/tests/p3_async_edges_548.rs a_shim_routed_async_lowering_is_an_async_edge fuses the corpus fixture rust-lowered-send.wasm and requires a version-2 section naming one edge, a:b/i [async-lower]one-argument from component 0 to component 1. Potency: meld 0.73.0 refuses this fixture (the task.return shape refusal on the trampoline path), so the test fails on main. meld-core/tests/shim_match_sync_site_730.rs (from the Mythos pass on #730) requires a sync site whose core import names collide with a sibling async lowering to stay an adapter site and leave no host import; on the PR's first head two of its three tests failed (the sync call became a dangling local:t/i::add import), and a Kani model of the predicate failed likewise."
     links:
@@ -2307,7 +2307,7 @@ artifacts:
   - id: SWV-159
     type: sw-verification
     title: "Verification of SR-149: module and component imports are refused"
-    status: implemented
+    status: verified
     release: v0.74.0
     description: "meld-core/tests/module_import_refused_731.rs requires refusal, naming the import, of: a core-module import that is instantiated; a component import; an unsatisfied core-module import that is never instantiated; a module import whose only same-named export is a function; and an instantiated module import even when another input exports a module under that name. Control: a function-shaped wasi:compile/loader import stays in the fused module's import section. The module-name link that p3_bridge_runtime.rs relies on (an uninstantiated import satisfied by another input's module export) still fuses. Potency: without the resolver half, 2 of 6 tests fail; without the parser half, the instantiated-and-satisfied case fuses at exit 0. The WAST ratchet moves 16 fuse outcomes to refused; the 33 exec outcomes it moves to not-fused all failed before (23 unresolved imports, 10 missing exports)."
     links:
@@ -2320,7 +2320,7 @@ artifacts:
   - id: SWV-160
     type: sw-verification
     title: "Verification of SR-150: the #666 refusal follows used types and refuses unresolved ones"
-    status: implemented
+    status: verified
     release: v0.74.0
     description: "meld-core/tests/stream_future_edge_666.rs (tests marked SWV-160) requires refusal of the used_stream, used_twice_stream and used_record_with_stream fixtures and fusion of the used_scalar control; refusal ('cannot resolve') of a call whose type comes from a nested component, a nested instance or an aliased function type while a stream exists; refusal of an outer type alias when the enclosing component has a stream, and fusion of the same shape with u32; a stream declared only inside an instance type; lookup of an imported type in the right instance after an instance export; and a 60,000-link alias chain followed without overflowing the stack. Potency: with meld-core/src reverted to main 8539d28 and these tests kept, 5 of 10 tests in the file fail; with the change all 10 pass."
     links:
@@ -2333,7 +2333,7 @@ artifacts:
   - id: SWV-161
     type: sw-verification
     title: "Verification of SR-151: shim-table routes are traced to their async lowering"
-    status: implemented
+    status: verified
     release: v0.74.0
     description: "meld-core/tests/async_lower_shim_680.rs runs each fused module under a host that drives the edge's start and return adapters: the 0.263 and 0.243 shim layouts with an [async-lower]get import, the 0.263 layout with a plain `get` import, and a renamed table with the async name all give run() = 2042 (status RETURNED 2, result 42); a sync lowering named [async-lower]get still fuses and returns 42; a world-level async import behind the shim is refused naming the fixup's core import on 16 of 16 runs; the wit-bindgen fixture simple-import-params-results yields 5 async edges. Potency: with meld-core/src/resolver.rs reverted to main adfc7e5, 1 of 7 fails: the plainly named test, with run() = 42000."
     links:
@@ -2346,7 +2346,7 @@ artifacts:
   - id: SWV-162
     type: sw-verification
     title: "Verification of SR-152: outer type alias index and the pointer- and handle-free check"
-    status: implemented
+    status: verified
     release: v0.74.0
     description: "Unit tests in meld-core/src/parser.rs (marked SWV-162): an outer type alias keeps its type index; a pointer, handle or unresolvable type is found in every container; plain data is accepted in every container and is sizeable; parsed stream and future elements, and elements aliased from an imported instance, are classified; a stream<error-context> element is refused at parse. Potency, one mutant at a time, each caught: no slot for the outer alias (the alias test fails); borrow counted as free (1 of 4 check tests fails); an unresolved type counted as free (3 of 4 fail)."
     links:

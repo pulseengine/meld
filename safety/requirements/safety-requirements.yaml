@@ -4218,7 +4218,7 @@ artifacts:
     type: sw-req
     title: "No differential row is silently wrong, and an outsider can re-derive the ledger"
     status: draft
-    release: v0.74.0
+    release: v0.75.0
     description: "Serves North Star O3 (summary; indicator unmoved). Every Canonical ABI differential row that is wrong or accepts-invalid moves to match, match-trap or a loud refusal (wrong 20 -> 0, accepts-invalid 30 -> 0 from main 370d82b). The deliberate fused-trap rows form a capped list of at most 8 that may only shrink. A re-check kit (fixtures, ledger, one script) ships as a signed release asset. Negative controls: the kit reports drift against v0.69.0, and a planted wrong ledger row fails the job. Plan: docs/plans/v0.71.0.md, bet 1."
     links:
       - type: derives-from
@@ -4244,7 +4244,7 @@ artifacts:
     type: sw-req
     title: "The upstream component-model WAST suite runs as a required check with host imports"
     status: draft
-    release: v0.74.0
+    release: v0.75.0
     description: "Serves North Star O3 (summary; indicator unmoved; external corpus). A host-import harness lets the imports commands execute (266 not executed -> at most 60), and cm_wast_ratchet becomes a required check. It fails on any meld-invalid (6 -> 0) or no-trap (9 -> 0) row. Negative control: a planted no-trap row fails the check. The pass target (36 -> at least 150) was falsified at planning: the imports commands need a component runtime for async/stream/thread builtins (#638), so it moves to v0.72 with P3. Plan: docs/plans/v0.71.0.md, bet 3."
     links:
       - type: derives-from
@@ -4257,7 +4257,7 @@ artifacts:
     type: sw-req
     title: "Stretch: fused shapes that are refused today are implemented, halving the refusals"
     status: draft
-    release: v0.74.0
+    release: v0.75.0
     description: "Serves North Star O1/O5 (summaries, indirectly; indicators unmoved). Driven by the refusal-reason histogram (bet 2a): refused 316 -> at most 160, with wrong and accepts-invalid not rising. Kill: if no single cause accounts for at least 40% of refusals, re-plan from the histogram. Plan: docs/plans/v0.71.0.md, bet 2b."
     links:
       - type: derives-from
@@ -4270,7 +4270,7 @@ artifacts:
     type: sw-req
     title: "Stretch: meld ships as a signed WASI component whose output matches native meld byte for byte"
     status: draft
-    release: v0.74.0
+    release: v0.75.0
     description: "Toward North Star O5 (does not count: the indicator needs kiln execution, blocked on kiln's WASI gap). meld is built for wasm32-wasip2, fused by meld, signed by wsc and published as meld.wasm (#539). CI requires byte-identical --reproducible output against native meld over the fixture corpus. Negative control: a one-byte-altered output fails the job. Kill: no wasip2 build without forking a dependency, or a slowdown above 10x. Plan: docs/plans/v0.71.0.md, bet 5a. UPDATE 2026-11-27 (v0.72.0 cut, owner decision): moved to v0.73.0. Delivered so far: #698 builds meld-cli for wasm32-wasip2 and requires byte-identical --reproducible output against native meld (five fixtures and meld itself, with planted controls); #700 ships meld-<tag>-wasm32-wasip2.wasm as a cosign-signed release asset. Remaining: meld.wasm fused by meld and signed by wsc."
     links:
       - type: derives-from
@@ -4283,7 +4283,7 @@ artifacts:
     type: sw-req
     title: "Stretch: a required synth static-data gate runs on a meld-fused composite"
     status: draft
-    release: v0.74.0
+    release: v0.75.0
     description: "Seam gate with synth (#479); no O1 claim, since there is no hardware run. Precondition, checked first: the gale inputs are usable in public CI. The gate runs pinned synth's VCR-VER-003 validation on a fused gale composite. Negative control: the meld 0.62.0 composite must fail it. Plan: docs/plans/v0.71.0.md, bet 5b."
     links:
       - type: derives-from
@@ -4418,7 +4418,7 @@ artifacts:
   - id: SR-146
     type: sw-req
     title: "--component gives a bare export's lift the memory and realloc its source lift names"
-    status: implemented
+    status: verified
     release: v0.74.0
     description: "In --component output, the canon lift of a bare (world-level) export shall carry memory and string encoding whenever the source lift names a memory or the export has a post-return, and realloc whenever the source lift names one, resolved to the fused function the source realloc became (#486). Before this the bare path added memory only with a post-return and never added realloc, so a bare export taking a string or list was lifted with no options and the component was invalid. The interface and bare paths share one realloc resolver (realloc_core_func)."
     links:
@@ -4437,7 +4437,7 @@ artifacts:
   - id: SR-147
     type: sw-req
     title: "--handle-table single passes stream and future handles raw and marks the output for single-table runtimes"
-    status: implemented
+    status: verified
     release: v0.74.0
     description: "With --handle-table single (FuserConfig::handle_table = HandleTable::Single, #666), meld shall not refuse a stream or future handle across a fused edge: a sync adapter and an async edge's start and return adapters pass the handle as one i32, unchanged. The output shall carry the pulseengine:async-edges section at version 2 with flags bit 0 set, written even when the fusion has no async edges, and the attestation shall record handle_table: single. The default (per-instance) keeps the #666 refusal, writes flags 0, writes no section without edges, and records nothing. An async edge also carries a borrow of a resource the callee defines, converted with the callee's [resource-rep] as the sync adapters do."
     links:
@@ -4458,7 +4458,7 @@ artifacts:
   - id: SR-148
     type: sw-req
     title: "An async lowering routed through wit-component's shim is fused as an async edge"
-    status: implemented
+    status: verified
     release: v0.74.0
     description: "When the caller's canon lower ... async is imported by another core module of the same component (wit-component's fixup module, under a numeric name) and the call is made from the main module through the shim's table, meld shall still identify the call as an ADR-10 step-3 async edge, matching the lowering by its display names within the calling component (#666). The display-name match applies only when the calling module does not import a canon lower (sync or async) under the site's own core names, and two different lowerings behind one name are refused rather than chosen by map order. Before this only the calling module was searched, the edge was missed, and the call fell through to the legacy sync-to-async trampoline (the #555 path), which either refused it or needed a [waitable-set-poll] import."
     links:
@@ -4478,7 +4478,7 @@ artifacts:
   - id: SR-149
     type: sw-req
     title: "A component that imports a core module or a component is refused, never dropped"
-    status: implemented
+    status: verified
     release: v0.74.0
     description: "meld shall refuse, naming the import, an input component that imports a component, that imports a core module no other input exports as a core module under the same name, or that instantiates a core module while importing one. A fused core module cannot import either, and before this fusion dropped such an import and every export built on it at exit 0 with a valid output (#731). Runtimes (gust, kiln) rely on a module-loading import staying visible so that they can refuse it at load. A function-shaped loading interface (for example wasi:compile) remains an ordinary named import of the fused module."
     links:
@@ -4496,7 +4496,7 @@ artifacts:
   - id: SR-150
     type: sw-req
     title: "The #666 refusal follows imported and used types, and refuses a type it cannot resolve when any input has a stream or future"
-    status: implemented
+    status: verified
     release: v0.74.0
     description: "Under the default --handle-table per-instance, meld shall refuse a fused cross-component call whose signature carries a stream or future also when the type reaches the callee through a type import, including a WIT `use` of another interface's type, a second `use` of it, a record that contains one, and a stream type declared only inside an instance type. When meld cannot resolve part of the signature (a type from an instance the callee instantiates itself, or any type in a component with an outer type alias, which shifts meld's type numbering), it shall not read that as 'no stream or future': if any fused component mentions a stream or future, it shall refuse the call. Before this, the used_stream, used_twice_stream and used_record_with_stream cases fused at exit 0 and passed the sender's raw handle index (shipped since v0.71.0). Ported from cpetig's #722 without its --shared-handle-table half, which --handle-table single supersedes."
     links:
@@ -4516,7 +4516,7 @@ artifacts:
   - id: SR-151
     type: sw-req
     title: "An async lowering reached through wit-component's shim table is an async edge whatever the caller names its import"
-    status: implemented
+    status: verified
     release: v0.74.0
     description: "meld shall trace a call that reaches an async `canon lower` through wit-component's shim (the main module imports the shim's export `<n>`, the fixup module fills slot `<n>` of the shim's `$imports` table with the lowering) to that lowering, in both the wit-component 0.243 layout (one export bag) and the 0.263 layout (separate slots and table), and fuse it as an async edge, also when the main module's import is not named `[async-lower]...`. A cross-component call whose import is named `[async-lower]...` but that meld can trace neither to an async lowering nor to a sync one shall be refused. Before this, the plainly named shim route was wired with the sync adapter: the caller read the callee's result as its subtask status and nothing reached its return pointer (run() 42000 instead of 2042), at exit 0 (#680). Ported from cpetig's #720. Known residual, tracked on #680: with a plain import name and a shim table not named `$imports` (a layout wit-component does not emit), the call is still wired sync."
     links:
@@ -4536,7 +4536,7 @@ artifacts:
   - id: SR-152
     type: sw-req
     title: "An outer type alias takes a component type index, and the #692 pointer- and handle-free check answers false for anything it cannot resolve"
-    status: implemented
+    status: verified
     release: v0.74.0
     description: "meld's parser shall give a type alias to an outer component (`alias outer ... (type)`) declared directly in a component a slot in the component's type index space, so later type indices name the right type; the slot's own type is unknown. Before this, each later type index in such a component named the type one place off, and size queries answered for the wrong type and called the answer exact (a record with a string, 8 bytes, read as a record with a u32, 4 bytes). ParsedComponent::is_free_of_pointers_and_handles (groundwork for ADR-10 step 6, #692) shall return true only for a type with no string, list, own, borrow, stream or future at any depth, and false for a type it cannot resolve. Ported from cpetig's #718."
     links:
