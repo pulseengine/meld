@@ -194,12 +194,14 @@ fn run(core: &[u8]) -> i32 {
         .expect("runs")
 }
 
+// rivet: verifies SWV-161
 #[test]
 fn async_lower_through_the_0_263_shim_is_an_async_edge() {
     let core = fuse(&caller_0_263("[async-lower]get")).expect("fuses");
     assert_eq!(run(&core), 2042, "status RETURNED (2), result 42");
 }
 
+// rivet: verifies SWV-161
 #[test]
 fn async_lower_through_the_0_243_shim_is_an_async_edge() {
     let core = fuse(&caller_0_243("[async-lower]get")).expect("fuses");
@@ -207,6 +209,7 @@ fn async_lower_through_the_0_243_shim_is_an_async_edge() {
 }
 
 /// The lowering's async option decides, not the import's name (#548).
+// rivet: verifies SWV-161
 #[test]
 fn a_plainly_named_async_lower_through_the_shim_is_an_async_edge() {
     let core = fuse(&caller_0_263("get")).expect("fuses");
@@ -217,6 +220,7 @@ fn a_plainly_named_async_lower_through_the_shim_is_an_async_edge() {
 /// route cannot be followed. The lowering's own display names still identify
 /// the call when the main module names its import `[async-lower]get` (#666),
 /// so it is an edge and runs.
+// rivet: verifies SWV-161
 #[test]
 fn an_untraceable_table_with_the_async_name_is_still_an_edge() {
     let caller = caller_0_263("[async-lower]get").replace("$imports", "slots");
@@ -230,6 +234,7 @@ fn an_untraceable_table_with_the_async_name_is_still_an_edge() {
 /// A sync lowering stays a sync call even when the main module names its
 /// import `[async-lower]get`: the refusal above is only for calls meld cannot
 /// trace.
+// rivet: verifies SWV-161
 #[test]
 fn a_sync_lowering_named_async_lower_still_fuses() {
     const CALLEE: &str = r#"
@@ -256,6 +261,7 @@ fn a_sync_lowering_named_async_lower_still_fuses() {
 
 /// The refusal of a world-level async import names the core import wired to
 /// the lowering (here the fixup's), not whichever one a hash map yields first.
+// rivet: verifies SWV-161
 #[test]
 fn a_world_level_refusal_behind_the_shim_names_the_same_import_every_time() {
     let caller = caller_0_263("[async-lower]get")
@@ -274,6 +280,7 @@ fn a_world_level_refusal_behind_the_shim_names_the_same_import_every_time() {
 /// A wit-bindgen component: of its five async calls, the three with a result
 /// go through the shim and the two without are lowered directly. All five are
 /// edges; only the two direct ones were.
+// rivet: verifies SWV-161
 #[test]
 fn every_async_call_of_a_wit_bindgen_component_is_an_edge() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
