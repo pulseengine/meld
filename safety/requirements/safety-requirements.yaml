@@ -4533,3 +4533,22 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-12-03T08:00:00Z
+  - id: SR-152
+    type: sw-req
+    title: "An outer type alias takes a component type index, and the #692 pointer- and handle-free check answers false for anything it cannot resolve"
+    status: implemented
+    release: v0.74.0
+    description: "meld's parser shall give a type alias to an outer component (`alias outer ... (type)`) declared directly in a component a slot in the component's type index space, so later type indices name the right type; the slot's own type is unknown. Before this, each later type index in such a component named the type one place off, and size queries answered for the wrong type and called the answer exact (a record with a string, 8 bytes, read as a record with a u32, 4 bytes). ParsedComponent::is_free_of_pointers_and_handles (groundwork for ADR-10 step 6, #692) shall return true only for a type with no string, list, own, borrow, stream or future at any depth, and false for a type it cannot resolve. Ported from cpetig's #718."
+    links:
+      - type: derives-from
+        target: SYS-4
+    fields:
+      verification-criteria: >
+        Fails if a type defined after a direct outer type alias resolves to
+        the wrong type, if any container of a string, list, own, borrow,
+        stream, future or unresolvable type is reported free of pointers
+        and handles, or if plain data in any container is not.
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-03T09:00:00Z

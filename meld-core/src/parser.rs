@@ -7831,6 +7831,8 @@ mod pointer_and_handle_free_tests {
         ]
     }
 
+    // rivet: verifies SWV-162
+
     #[test]
     fn a_pointer_handle_or_unresolvable_type_is_found_in_every_container() {
         use ComponentValType as V;
@@ -7856,6 +7858,7 @@ mod pointer_and_handle_free_tests {
     }
 
     /// The mirror: without it, always returning `false` would pass.
+    // rivet: verifies SWV-162
     #[test]
     fn plain_data_is_accepted_in_every_container_and_is_sizeable() {
         use ComponentValType as V;
@@ -7888,6 +7891,8 @@ mod pointer_and_handle_free_tests {
         comp.is_free_of_pointers_and_handles(&comp.p3_elements[&last])
     }
 
+    // rivet: verifies SWV-162
+
     #[test]
     fn parsed_stream_and_future_elements_are_classified() {
         for decls in [
@@ -7912,6 +7917,7 @@ mod pointer_and_handle_free_tests {
     }
 
     /// A type reached through an imported instance, as a WIT `use` compiles to.
+    // rivet: verifies SWV-162
     #[test]
     fn elements_aliased_from_an_imported_instance_are_classified() {
         let with_field = |decl: &str, ty: &str| {
@@ -7931,6 +7937,7 @@ mod pointer_and_handle_free_tests {
 
     /// An outer type alias takes a type index. When it got no slot, `$x` below
     /// resolved to `$u`: accepted here, and sized at 4 bytes instead of 8.
+    // rivet: verifies SWV-162
     #[test]
     fn an_outer_type_alias_keeps_its_type_index() {
         let nested = |stream: &str| {
@@ -7965,6 +7972,7 @@ mod pointer_and_handle_free_tests {
     /// Tripwire: the parser represents `error-context`, a handle, as `u32`,
     /// which the check accepts. If this starts to parse, give `error-context`
     /// its own representation and reject it in the check.
+    // rivet: verifies SWV-162
     #[test]
     fn an_error_context_element_is_refused_at_parse() {
         let bytes =
