@@ -2343,3 +2343,16 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-12-03T08:00:00Z
+  - id: SWV-162
+    type: sw-verification
+    title: "Verification of SR-152: outer type alias index and the pointer- and handle-free check"
+    status: implemented
+    release: v0.74.0
+    description: "Unit tests in meld-core/src/parser.rs (marked SWV-162): an outer type alias keeps its type index; a pointer, handle or unresolvable type is found in every container; plain data is accepted in every container and is sizeable; parsed stream and future elements, and elements aliased from an imported instance, are classified; a stream<error-context> element is refused at parse. Potency, one mutant at a time, each caught: no slot for the outer alias (the alias test fails); borrow counted as free (1 of 4 check tests fails); an unresolved type counted as free (3 of 4 fail)."
+    links:
+      - type: verifies
+        target: SR-152
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-03T09:00:00Z
