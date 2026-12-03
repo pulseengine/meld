@@ -2330,3 +2330,16 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-12-03T00:00:00Z
+  - id: SWV-161
+    type: sw-verification
+    title: "Verification of SR-151: shim-table routes are traced to their async lowering"
+    status: implemented
+    release: v0.74.0
+    description: "meld-core/tests/async_lower_shim_680.rs runs each fused module under a host that drives the edge's start and return adapters: the 0.263 and 0.243 shim layouts with an [async-lower]get import, the 0.263 layout with a plain `get` import, and a renamed table with the async name all give run() = 2042 (status RETURNED 2, result 42); a sync lowering named [async-lower]get still fuses and returns 42; a world-level async import behind the shim is refused naming the fixup's core import on 16 of 16 runs; the wit-bindgen fixture simple-import-params-results yields 5 async edges. Potency: with meld-core/src/resolver.rs reverted to main adfc7e5, 1 of 7 fails: the plainly named test, with run() = 42000."
+    links:
+      - type: verifies
+        target: SR-151
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-03T08:00:00Z

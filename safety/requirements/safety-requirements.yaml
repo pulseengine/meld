@@ -4513,3 +4513,23 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-12-03T00:00:00Z
+  - id: SR-151
+    type: sw-req
+    title: "An async lowering reached through wit-component's shim table is an async edge whatever the caller names its import"
+    status: implemented
+    release: v0.74.0
+    description: "meld shall trace a call that reaches an async `canon lower` through wit-component's shim (the main module imports the shim's export `<n>`, the fixup module fills slot `<n>` of the shim's `$imports` table with the lowering) to that lowering, in both the wit-component 0.243 layout (one export bag) and the 0.263 layout (separate slots and table), and fuse it as an async edge, also when the main module's import is not named `[async-lower]...`. A cross-component call whose import is named `[async-lower]...` but that meld can trace neither to an async lowering nor to a sync one shall be refused. Before this, the plainly named shim route was wired with the sync adapter: the caller read the callee's result as its subtask status and nothing reached its return pointer (run() 42000 instead of 2042), at exit 0 (#680). Ported from cpetig's #720. Known residual, tracked on #680: with a plain import name and a shim table not named `$imports` (a layout wit-component does not emit), the call is still wired sync."
+    links:
+      - type: derives-from
+        target: SYS-4
+    fields:
+      verification-criteria: >
+        Fails if the plainly named or [async-lower]-named shim route in either
+        wit-component layout does not run to status 2 and result 42, if a
+        sync lowering named [async-lower] is refused, or if fewer than five
+        async edges are found in the wit-bindgen fixture
+        simple-import-params-results.
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-03T08:00:00Z
