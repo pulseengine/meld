@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.74.0] - 2026-12-03
+
 ### Added
 
 - `--handle-table single` (`FuserConfig::handle_table`, #666): stream and future handles cross fused calls raw, as in 0.67.0, for a runtime that keeps one handle table for the whole fused module. The default, `per-instance`, still refuses them. Sync adapters and async edges pass the handle as one i32. The output carries the `pulseengine:async-edges` section with flags bit 0, even when there are no async edges, so a runtime with per-instance tables (kiln, gust) refuses it at load; the attestation records `handle_table: single`. An async edge now also carries a `borrow` of a resource the callee defines, converted with the callee's `[resource-rep]`.
