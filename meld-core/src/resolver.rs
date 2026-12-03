@@ -946,80 +946,6 @@ fn core_stream_future_rw_funcs(component: &ParsedComponent) -> HashMap<u32, usiz
     })
 }
 
-/// Replay `core_entity_order` and collect every core func defined by a
-/// canonical function for which `pred` holds.
-/// #666: the first `stream`/`future` type reachable from a component type
-/// reference (function params and results, instance exports, defined
-/// composite types), as its descriptor. Depth-bounded against cyclic or
-/// pathological type graphs.
-fn p3_handle_in_typeref(
-    comp: &ParsedComponent,
-    ty_ref: &wasmparser::ComponentTypeRef,
-    depth: u32,
-) -> Option<String> {
-    use wasmparser::{ComponentTypeRef as Ref, TypeBounds};
-    match ty_ref {
-        Ref::Func(idx) | Ref::Instance(idx) | Ref::Type(TypeBounds::Eq(idx)) => {
-            p3_handle_in_type(comp, *idx, depth)
-        }
-        _ => None,
-    }
-}
-
-fn p3_handle_in_type(comp: &ParsedComponent, idx: u32, depth: u32) -> Option<String> {
-    if depth > 64 {
-        return None;
-    }
-    match &comp.get_type_definition(idx)?.kind {
-        ComponentTypeKind::P3Async(desc) => {
-            let d = desc.trim();
-            (d.starts_with("stream") || d.starts_with("future")).then(|| d.to_string())
-        }
-        ComponentTypeKind::Function { params, results } => params
-            .iter()
-            .map(|(_, v)| v)
-            .chain(results.iter().map(|(_, v)| v))
-            .find_map(|v| p3_handle_in_valtype(comp, v, depth + 1)),
-        ComponentTypeKind::Instance { exports } => exports
-            .iter()
-            .find_map(|(_, r)| p3_handle_in_typeref(comp, r, depth + 1)),
-        ComponentTypeKind::Defined(v) => p3_handle_in_valtype(comp, v, depth + 1),
-        ComponentTypeKind::Other => None,
-    }
-}
-
-fn p3_handle_in_valtype(
-    comp: &ParsedComponent,
-    vt: &crate::parser::ComponentValType,
-    depth: u32,
-) -> Option<String> {
-    use crate::parser::ComponentValType as V;
-    if depth > 64 {
-        return None;
-    }
-    match vt {
-        V::Type(idx) => p3_handle_in_type(comp, *idx, depth + 1),
-        V::List(inner) | V::Option(inner) | V::FixedSizeList(inner, _) => {
-            p3_handle_in_valtype(comp, inner, depth + 1)
-        }
-        V::Record(fields) => fields
-            .iter()
-            .find_map(|(_, v)| p3_handle_in_valtype(comp, v, depth + 1)),
-        V::Variant(arms) => arms
-            .iter()
-            .filter_map(|(_, v)| v.as_ref())
-            .find_map(|v| p3_handle_in_valtype(comp, v, depth + 1)),
-        V::Tuple(items) => items
-            .iter()
-            .find_map(|v| p3_handle_in_valtype(comp, v, depth + 1)),
-        V::Result { ok, err } => ok
-            .iter()
-            .chain(err.iter())
-            .find_map(|v| p3_handle_in_valtype(comp, v, depth + 1)),
-        _ => None,
-    }
-}
-
 /// The producer-name family of a canonical built-in: its variant name in
 /// kebab case (`StreamDropReadable` -> `stream-drop-readable`), which is the
 /// bracketed part of the producer's field name without index suffixes
@@ -1191,6 +1117,8 @@ pub(crate) fn builtin_kind(entry: &crate::parser::CanonicalEntry) -> String {
     builtin_family(entry)
 }
 
+/// Replay `core_entity_order` and collect every core func defined by a
+/// canonical function for which `pred` holds.
 fn core_canon_funcs_matching(
     component: &ParsedComponent,
     pred: impl Fn(&crate::parser::CanonicalEntry) -> bool,
@@ -3010,6 +2938,20 @@ impl Resolver {
         components: &[ParsedComponent],
         graph: &DependencyGraph,
     ) -> Result<()> {
+        let any_p3 = components.iter().any(|c| c.mentions_stream_or_future());
+        // A type meld cannot resolve may hide a stream or future. It cannot
+        // when no component has any.
+        let check_unknown = |site: &AdapterSite, what: &str| {
+            if !any_p3 {
+                return Ok(());
+            }
+            Err(Error::UnsupportedFeature(format!(
+                "component {} calls `{}` in component {} (core export `{}`), and meld cannot \
+                 resolve {what}, so it cannot tell whether a stream or future crosses. Some \
+                 of these components use streams or futures, so meld refuses the call (#666)",
+                site.from_component, site.import_name, site.to_component, site.export_name
+            )))
+        };
         let mut per_component: HashMap<usize, HashMap<(usize, u32), Vec<u32>>> = HashMap::new();
         for site in &graph.adapter_sites {
             if site.from_component == site.to_component {
@@ -3043,18 +2985,48 @@ impl Resolver {
             let Some(types) = lift_types.get(&(site.to_module, site.export_func_idx)) else {
                 continue;
             };
-            if let Some(desc) = types
-                .iter()
-                .find_map(|t| p3_handle_in_type(component, *t, 0))
-            {
-                return Err(Error::UnsupportedFeature(format!(
-                    "component {} calls `{}` in component {} (core export `{}`), and its \
-                     signature carries a `{desc}` handle. The Canonical ABI moves that handle \
-                     into the receiving instance's table under a new index; a fused call would \
-                     pass the sender's index raw. meld cannot fuse stream or future values \
-                     across components until ADR-10 step 6 (#666)",
-                    site.from_component, site.import_name, site.to_component, site.export_name
-                )));
+            if component.has_outer_type_alias() {
+                check_unknown(
+                    site,
+                    "its type, because an outer type alias in the callee shifts meld's type \
+                     numbering",
+                )?;
+            }
+            for t in types {
+                let Some(ComponentTypeKind::Function { params, results }) =
+                    component.get_type_definition(*t).map(|t| &t.kind)
+                else {
+                    check_unknown(site, "its function type")?;
+                    continue;
+                };
+                for value in params
+                    .iter()
+                    .map(|(_, v)| v)
+                    .chain(results.iter().map(|(_, v)| v))
+                {
+                    match component.p3_search_valtype(value) {
+                        crate::parser::P3Search::Found(crate::parser::P3Handle {
+                            desc, ..
+                        }) => {
+                            return Err(Error::UnsupportedFeature(format!(
+                                "component {} calls `{}` in component {} (core export `{}`), \
+                                 and its signature carries a `{desc}` handle. The Canonical \
+                                 ABI moves that handle into the receiving instance's table \
+                                 under a new index; a fused call would pass the sender's index \
+                                 raw. meld cannot fuse stream or future values across \
+                                 components until ADR-10 step 6 (#666)",
+                                site.from_component,
+                                site.import_name,
+                                site.to_component,
+                                site.export_name
+                            )));
+                        }
+                        crate::parser::P3Search::Absent => {}
+                        crate::parser::P3Search::Unknown => {
+                            check_unknown(site, "the type of a parameter or result")?;
+                        }
+                    }
+                }
             }
         }
         Ok(())
@@ -6370,6 +6342,7 @@ mod tests {
             canonical_functions: Vec::new(),
             sub_components: Vec::new(),
             instance_type_exports: Default::default(),
+            instance_type_p3: Default::default(),
             component_aliases: Vec::new(),
             component_instances: Vec::new(),
             core_entity_order: Vec::new(),

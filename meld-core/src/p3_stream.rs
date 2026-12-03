@@ -1512,6 +1512,7 @@ mod tests {
             canonical_functions,
             sub_components: vec![],
             instance_type_exports: Default::default(),
+            instance_type_p3: Default::default(),
             component_aliases: vec![],
             component_instances: vec![],
             core_entity_order: vec![],

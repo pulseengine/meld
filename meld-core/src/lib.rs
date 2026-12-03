@@ -3586,6 +3586,18 @@ fn flatten_nested_components(
         result.extend(subs);
     }
 
+    // #666: when the outer component is dropped, keep the fact that it has
+    // streams or futures. A sub-component may use them through an outer
+    // alias, and then nothing else mentions them.
+    if !outer_has_content
+        && outer.mentions_stream_or_future()
+        && let Some(first) = result.first_mut()
+    {
+        first
+            .p3_async_features
+            .push("stream or future type in an enclosing component".to_string());
+    }
+
     // Propagate the outer component's wiring into the flat sub-components
     let wiring_hints = propagate_outer_wiring(&outer, &sub_index_ranges, &mut result)?;
 
@@ -4284,6 +4296,7 @@ mod tests {
             }],
             sub_components: Vec::new(),
             instance_type_exports: Default::default(),
+            instance_type_p3: Default::default(),
             component_aliases: Vec::new(),
             component_instances: Vec::new(),
             core_entity_order: Vec::new(),
