@@ -35,6 +35,7 @@ fn fuse(bytes: &[u8]) -> meld_core::Result<Vec<u8>> {
     fuser.fuse()
 }
 
+// rivet: verifies SWV-160
 #[test]
 fn stream_or_future_across_a_fused_edge_is_refused() {
     for name in [
@@ -49,6 +50,7 @@ fn stream_or_future_across_a_fused_edge_is_refused() {
     }
 }
 
+// rivet: verifies SWV-160
 #[test]
 fn scalar_across_a_fused_edge_still_fuses() {
     for name in ["scalar_returned_by_sync_call.wat", "used_scalar.wat"] {
@@ -192,6 +194,7 @@ fn fuse_all(inputs: &[Vec<u8>]) -> meld_core::Result<Vec<u8>> {
 
 /// When meld cannot resolve a type, it must not read that as "no stream": the
 /// call would be fused.
+// rivet: verifies SWV-160
 #[test]
 fn a_type_meld_cannot_resolve_is_refused_when_a_component_has_streams() {
     let from_nested_component = r#"
@@ -250,6 +253,7 @@ fn through_outer_alias(ty: &str) -> Vec<u8> {
 
 /// An outer alias has no entry in meld's type numbering, so every type after
 /// it is the wrong one. Without a stream or future, such input is not refused.
+// rivet: verifies SWV-160
 #[test]
 fn an_outer_type_alias_is_refused_when_a_component_has_streams() {
     let err = fuse_all(&[through_outer_alias("(stream u32)")]).expect_err("may be a stream");
@@ -261,6 +265,7 @@ fn an_outer_type_alias_is_refused_when_a_component_has_streams() {
 /// the only stream type is inside a nested instance type. The
 /// control has a `u32` there, so the refusal is about the stream, not the
 /// nesting.
+// rivet: verifies SWV-160
 #[test]
 fn a_stream_type_only_in_a_nested_instance_type_counts() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -279,6 +284,7 @@ fn a_stream_type_only_in_a_nested_instance_type_counts() {
 /// `component_instance_def`. Both instances here export a type named `s`: a
 /// stream from `g` and a record from `h`. Read without the translation, `g`
 /// is `h`, and `h` does not exist.
+// rivet: verifies SWV-160
 #[test]
 fn a_type_is_looked_up_in_the_right_instance_after_an_instance_export() {
     let types = |from: &str| {
@@ -324,6 +330,7 @@ fn a_type_is_looked_up_in_the_right_instance_after_an_instance_export() {
 
 /// Each `export` of a type makes an alias of the one before. meld followed
 /// them by recursion and overflowed the stack.
+// rivet: verifies SWV-160
 #[test]
 fn a_long_chain_of_type_aliases_is_followed() {
     let mut types = "(type $t0 (stream u32))".to_string();

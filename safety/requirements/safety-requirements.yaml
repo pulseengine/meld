@@ -4493,3 +4493,23 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-12-02T06:00:00Z
+  - id: SR-150
+    type: sw-req
+    title: "The #666 refusal follows imported and used types, and refuses a type it cannot resolve when any input has a stream or future"
+    status: implemented
+    release: v0.74.0
+    description: "Under the default --handle-table per-instance, meld shall refuse a fused cross-component call whose signature carries a stream or future also when the type reaches the callee through a type import, including a WIT `use` of another interface's type, a second `use` of it, a record that contains one, and a stream type declared only inside an instance type. When meld cannot resolve part of the signature (a type from an instance the callee instantiates itself, or any type in a component with an outer type alias, which shifts meld's type numbering), it shall not read that as 'no stream or future': if any fused component mentions a stream or future, it shall refuse the call. Before this, the used_stream, used_twice_stream and used_record_with_stream cases fused at exit 0 and passed the sender's raw handle index (shipped since v0.71.0). Ported from cpetig's #722 without its --shared-handle-table half, which --handle-table single supersedes."
+    links:
+      - type: derives-from
+        target: SYS-4
+    fields:
+      verification-criteria: >
+        Fails if any of the used_stream, used_twice_stream,
+        used_record_with_stream fixtures fuses under the default handle
+        table, if the used_scalar control is refused, if a call whose type
+        meld cannot resolve fuses while some input has a stream, or if the
+        same shapes without any stream or future are refused.
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-03T00:00:00Z
