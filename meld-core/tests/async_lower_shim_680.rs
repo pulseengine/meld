@@ -213,14 +213,18 @@ fn a_plainly_named_async_lower_through_the_shim_is_an_async_edge() {
     assert_eq!(run(&core), 2042, "status RETURNED (2), result 42");
 }
 
-/// When the route to the lowering cannot be followed, meld refuses instead of
-/// generating the adapter for a sync caller. Here the fixup calls the table
-/// something other than `$imports`.
+/// The fixup calls the table something other than `$imports`, so the table
+/// route cannot be followed. The lowering's own display names still identify
+/// the call when the main module names its import `[async-lower]get` (#666),
+/// so it is an edge and runs.
 #[test]
-fn an_async_lower_that_cannot_be_traced_is_refused() {
+fn an_untraceable_table_with_the_async_name_is_still_an_edge() {
     let caller = caller_0_263("[async-lower]get").replace("$imports", "slots");
-    let err = fuse(&caller).expect_err("the route cannot be followed");
-    assert!(err.contains("#680"), "{err}");
+    assert_eq!(
+        run(&fuse(&caller).expect("fuses")),
+        2042,
+        "status RETURNED (2), result 42"
+    );
 }
 
 /// A sync lowering stays a sync call even when the main module names its
