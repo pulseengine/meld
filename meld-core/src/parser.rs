@@ -2246,7 +2246,9 @@ impl ParsedComponent {
                         .p3_search_instance_export(*alias)
                         .unwrap_or(P3Search::Unknown);
                 }
-                None => return P3Search::Unknown,
+                // An outer alias's target is in another component's scope,
+                // which meld does not resolve.
+                Some(ComponentTypeDef::OuterAlias(_)) | None => return P3Search::Unknown,
             }
         }
         P3Search::Unknown
