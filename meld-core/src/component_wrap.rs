@@ -2375,6 +2375,21 @@ fn assemble_component(
             .iter()
             .any(|(n, k, _)| *k == wasmparser::ExternalKind::Func && n == func_name);
         if !has_export {
+            // A world function this component lifts must reach the output;
+            // its core export having another name (a lift of `run` exported
+            // as `ra`) dropped it at exit 0. Re-exports of imports are not
+            // lifts and keep their own handling.
+            let is_lift = matches!(
+                source.component_func_defs.get(comp_export.index as usize),
+                Some(parser::ComponentFuncDef::Lift(_))
+            );
+            if is_lift {
+                return Err(Error::EncodingError(format!(
+                    "--component: exported function `{func_name}` has no core export \
+                     named `{func_name}` in the fused module; meld cannot lift it and \
+                     refuses rather than drop it"
+                )));
+            }
             continue;
         }
 

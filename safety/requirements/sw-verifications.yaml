@@ -2361,7 +2361,7 @@ artifacts:
     title: "Verification of SR-153: an unmappable interface export is refused"
     status: implemented
     release: v0.75.0
-    description: "meld-core/tests/component_iface_export_drop.rs: the interface `my:i/api` with a string-taking `len` whose core function is exported plainly as `len` is refused under --memory multi and shared, with an error naming `my:i/api` and `len` (the unfused component returns 5); exported as `my:i/api#len`, it fuses and the fused component returns 5 under both. Potency: with meld-core/src/component_wrap.rs at main 369286d, the refusal test fails (the fusion succeeds with no exports) and the control passes."
+    description: "meld-core/tests/component_iface_export_drop.rs: the interface `my:i/api` with a string-taking `len` whose core function is exported plainly as `len` is refused under --memory multi and shared, with an error naming `my:i/api` and `len` (the unfused component returns 5); exported as `my:i/api#len`, it fuses and the fused component returns 5 under both; world functions `ra` and `rb` lifting core exports named `run` in two modules are refused under both (unfused they return 7 and 9). Potency: with meld-core/src/component_wrap.rs at main 369286d, the refusal test fails (the fusion succeeds with no exports) and the control passes; with only the bare-path refusal disabled, the bare test fails."
     links:
       - type: verifies
         target: SR-153

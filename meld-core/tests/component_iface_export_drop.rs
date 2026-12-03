@@ -90,3 +90,39 @@ fn interface_export_under_the_wit_bindgen_name_still_fuses_and_runs() {
         assert_eq!(got, 5, "{strategy:?}");
     }
 }
+
+/// Two world functions lifting core functions exported as `run` by two
+/// modules: no fused core export is named `ra` or `rb`, and the bare path
+/// dropped both (the fused component validated with no exports at exit 0).
+const BARE_RENAMED: &str = r#"
+(component
+  (core module $A
+    (memory (export "mem") 1)
+    (func (export "run") (result i32) i32.const 7))
+  (core module $B
+    (memory (export "mem") 1)
+    (func (export "run") (result i32) i32.const 9))
+  (core instance $a (instantiate $A))
+  (core instance $b (instantiate $B))
+  (alias core export $a "run" (core func $run_a))
+  (alias core export $b "run" (core func $run_b))
+  (func $ra (result u32) (canon lift (core func $run_a)))
+  (func $rb (result u32) (canon lift (core func $run_b)))
+  (export "ra" (func $ra))
+  (export "rb" (func $rb)))
+"#;
+
+// rivet: verifies SWV-163
+#[test]
+fn bare_export_lifting_a_differently_named_core_export_is_refused_not_dropped() {
+    for strategy in [MemoryStrategy::MultiMemory, MemoryStrategy::SharedMemory] {
+        let err = fuse(BARE_RENAMED, strategy)
+            .err()
+            .unwrap_or_else(|| panic!("{strategy:?}: fused at exit 0 without ra and rb"));
+        let msg = err.to_string();
+        assert!(
+            msg.contains("`ra`") || msg.contains("`rb`"),
+            "{strategy:?}: the error must name the function: {msg}"
+        );
+    }
+}
