@@ -170,7 +170,22 @@ fn decode(b: &[u8]) -> ([u32; 6], Vec<Edge>, u32) {
             },
         })
         .collect();
+    // v3 type entries (meld#692): read through them so trailing bytes show.
     let types = r.uleb();
+    for _ in 0..types {
+        r.u8(); // kind
+        r.uleb(); // component
+        r.uleb(); // elem_size
+        r.uleb(); // elem_align
+        if r.u8() == 1 {
+            r.uleb(); // memory
+        }
+        r.name(); // adapter
+        for _ in 0..r.uleb() {
+            r.name();
+            r.name();
+        }
+    }
     assert_eq!(r.at, b.len(), "no trailing bytes");
     (header, edges, types)
 }
@@ -185,7 +200,7 @@ fn edge_section_is_versioned_and_names_exports() {
     let (header, edges, types) = decode(&section(&core).expect("section present"));
     assert_eq!(
         header,
-        [2, 0, 1, 8, 4, 16],
+        [3, 0, 1, 8, 4, 16],
         "version, flags, max_edges, default bounds"
     );
     assert_eq!(types, 0);
@@ -952,7 +967,7 @@ fn a_shim_routed_async_lowering_is_an_async_edge() {
     fuser.add_component(&bytes).expect("parses");
     let core = fuser.fuse().expect("fuses as an async edge");
     let (header, edges, _) = decode(&section(&core).expect("section present"));
-    assert_eq!(&header[..3], &[2, 0, 1], "version, flags, max_edges");
+    assert_eq!(&header[..3], &[3, 0, 1], "version, flags, max_edges");
     assert_eq!(edges.len(), 1);
     assert_eq!(
         edges[0].import,
