@@ -960,3 +960,208 @@ fn a_shim_routed_async_lowering_is_an_async_edge() {
     );
     assert_eq!((edges[0].caller, edges[0].callee), (0, 1));
 }
+
+/// An echo pair whose function takes `params` (WIT-style `(param "x" T)`
+/// list) and returns them as one tuple `result`; `flat` is the parameters'
+/// flat core types. Over four flat values the caller's async lowering
+/// passes a params pointer (core import `(ptr, retptr) -> status`).
+fn echo_params(params: &str, result: &str, flat: &[&str]) -> (String, String) {
+    let core = flat.join(" ");
+    let gets: String = (0..flat.len())
+        .map(|i| format!("(local.get {i}) "))
+        .collect();
+    let callee = format!(
+        r#"
+(component
+  (core module $mm
+    (memory (export "cmem") 1)
+    (global $next (mut i32) (i32.const 2048))
+    (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+      (local $p i32)
+      (local.set $p (global.get $next))
+      (global.set $next (i32.add (global.get $next) (local.get 3)))
+      (local.get $p)))
+  (core instance $mi (instantiate $mm))
+  (alias core export $mi "cmem" (core memory $cmem))
+  (alias core export $mi "cabi_realloc" (core func $crealloc))
+  (core func $tr (canon task.return (result {result}) (memory $cmem)))
+  (core module $m
+    (import "" "task-return" (func $tr (param {core})))
+    (func (export "[async-lift]local:t/i#echo") (param {core}) (result i32)
+      (call $tr {gets})
+      i32.const 0)
+    (func (export "[callback][async-lift]local:t/i#echo")
+      (param i32 i32 i32) (result i32) i32.const 0))
+  (core instance $trs (export "task-return" (func $tr)))
+  (core instance $ci (instantiate $m (with "" (instance $trs))))
+  (type $ft (func async {params} (result {result})))
+  (func $f (type $ft)
+    (canon lift (core func $ci "[async-lift]local:t/i#echo") async
+      (memory $cmem) (realloc $crealloc)
+      (callback (core func $ci "[callback][async-lift]local:t/i#echo"))))
+  (instance $inst (export "echo" (func $f)))
+  (export "local:t/i" (instance $inst)))
+"#
+    );
+    let caller = format!(
+        r#"
+(component
+  (import "local:t/i" (instance $i
+    (export "echo" (func async {params} (result {result})))))
+  (alias export $i "echo" (func $f))
+  (core module $mm
+    (memory (export "mem") 1)
+    (global $next (mut i32) (i32.const 1024))
+    (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+      (local $p i32)
+      (local.set $p (global.get $next))
+      (global.set $next (i32.add (global.get $next) (local.get 3)))
+      (local.get $p)))
+  (core instance $mi (instantiate $mm))
+  (alias core export $mi "mem" (core memory $mem))
+  (alias core export $mi "cabi_realloc" (core func $realloc))
+  (core func $lf (canon lower (func $f) async (memory $mem) (realloc $realloc)))
+  (core module $m
+    (import "local:t/i" "[async-lower]echo" (func (param i32 i32) (result i32)))
+    (func (export "run")))
+  (core instance $imp (export "[async-lower]echo" (func $lf)))
+  (core instance $ci (instantiate $m (with "local:t/i" (instance $imp)))))
+"#
+    );
+    (caller, callee)
+}
+
+/// #548: five u32 parameters travel through the caller's params pointer.
+/// The start adapter takes the pointer, loads each value from the caller's
+/// memory and calls the lift with five flat values.
+// rivet: verifies SWV-165
+#[test]
+fn five_params_cross_an_async_edge_through_the_params_pointer() {
+    use wasmtime::Val;
+    let pair = echo_params(
+        r#"(param "a" u32) (param "b" u32) (param "c" u32) (param "d" u32) (param "e" u32)"#,
+        "(tuple u32 u32 u32 u32 u32)",
+        &["i32"; 5],
+    );
+    let core = fuse(&[&pair.0, &pair.1]).expect("fuses");
+    wasmparser::Validator::new_with_features(wasmparser::WasmFeatures::all())
+        .validate_all(&core)
+        .expect("fused module validates");
+    let raw = section(&core).expect("section present");
+    let (_, edges, _) = decode(&raw);
+    assert_eq!(
+        edges[0].param_count, 1,
+        "the start adapter takes the pointer"
+    );
+    assert!(
+        param_kind_of_first_edge(&raw) == 1,
+        "param_kind = 1 (params pointer)"
+    );
+    let (mut store, instance, returned) = instantiate(&core);
+    let caller_mem = instance.get_memory(&mut store, "mem").unwrap();
+    let words: Vec<u8> = [11u32, 22, 33, 44, 55]
+        .iter()
+        .flat_map(|w| w.to_le_bytes())
+        .collect();
+    caller_mem.write(&mut store, 100, &words).unwrap();
+    let start = instance
+        .get_func(&mut store, "pulseengine:async-edge/0/start")
+        .unwrap();
+    let mut out = [Val::I32(-1)];
+    start.call(&mut store, &[Val::I32(100)], &mut out).unwrap();
+    assert_eq!(out[0].unwrap_i32(), 0);
+    let got = returned.lock().unwrap().clone();
+    assert_eq!(
+        got,
+        vec![vec![11, 22, 33, 44, 55]],
+        "the callee got the five values in order"
+    );
+}
+
+/// The params area follows the Canonical ABI tuple layout: in
+/// `(u8, u64, u8, bool, string)` the u64 is at 8, the second u8 at 16, the
+/// bool at 17 and the string's (ptr, len) at 20 and 24. A bool byte of 2
+/// reaches the callee as 1, and the string is copied into the callee's
+/// memory.
+// rivet: verifies SWV-165
+#[test]
+fn a_params_area_is_read_at_its_canonical_offsets() {
+    use wasmtime::Val;
+    let pair = echo_params(
+        r#"(param "a" u8) (param "b" u64) (param "c" u8) (param "d" bool) (param "e" string)"#,
+        "(tuple u8 u64 u8 bool string)",
+        &["i32", "i64", "i32", "i32", "i32", "i32"],
+    );
+    let core = fuse(&[&pair.0, &pair.1]).expect("fuses");
+    let (mut store, instance, returned) = instantiate(&core);
+    let caller_mem = instance.get_memory(&mut store, "mem").unwrap();
+    let mut area = [0u8; 28];
+    area[0] = 0x0a;
+    area[8..16].copy_from_slice(&0x0000_0001_0000_0bbbu64.to_le_bytes());
+    area[16] = 0x0c;
+    area[17] = 2;
+    area[20..24].copy_from_slice(&300u32.to_le_bytes());
+    area[24..28].copy_from_slice(&5u32.to_le_bytes());
+    caller_mem.write(&mut store, 200, &area).unwrap();
+    caller_mem.write(&mut store, 300, b"hello").unwrap();
+    let start = instance
+        .get_func(&mut store, "pulseengine:async-edge/0/start")
+        .unwrap();
+    let mut out = [Val::I32(-1)];
+    start.call(&mut store, &[Val::I32(200)], &mut out).unwrap();
+    let got = returned.lock().unwrap().clone();
+    assert_eq!(got.len(), 1, "task.return called once: {got:?}");
+    let g = &got[0];
+    assert_eq!(
+        (g[0], g[1], g[2], g[3]),
+        (0x0a, 0x0bbb, 0x0c, 1),
+        "u8 at 0, u64 at 8 (low word), u8 at 16, bool at 17 normalised to 1"
+    );
+    assert_eq!(
+        (g[4], g[5]),
+        (2048, 5),
+        "string copied by the callee's realloc"
+    );
+    let callee_mem = instance
+        .exports(&mut store)
+        .filter_map(|e| e.into_memory())
+        .collect::<Vec<_>>()
+        .into_iter()
+        .find(|m| m.data(&store).as_ptr() != caller_mem.data(&store).as_ptr())
+        .expect("the callee's memory");
+    let mut buf = [0u8; 5];
+    callee_mem.read(&store, 2048, &mut buf).unwrap();
+    assert_eq!(&buf, b"hello");
+}
+
+/// The `param_kind` byte of the first edge, decoded from the section.
+fn param_kind_of_first_edge(raw: &[u8]) -> u8 {
+    fn uleb(b: &[u8], at: &mut usize) -> u32 {
+        let (mut v, mut shift) = (0u32, 0);
+        loop {
+            let byte = b[*at];
+            *at += 1;
+            v |= u32::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return v;
+            }
+            shift += 7;
+        }
+    }
+    fn name(b: &[u8], at: &mut usize) {
+        let n = uleb(b, at) as usize;
+        *at += n;
+    }
+    let mut at = 0;
+    for _ in 0..7 {
+        uleb(raw, &mut at); // version, flags, 4 bounds, edge_count
+    }
+    uleb(raw, &mut at); // caller
+    name(raw, &mut at); // import_module
+    name(raw, &mut at); // import_field
+    uleb(raw, &mut at); // callee
+    name(raw, &mut at); // start
+    name(raw, &mut at); // callback
+    name(raw, &mut at); // return
+    raw[at]
+}

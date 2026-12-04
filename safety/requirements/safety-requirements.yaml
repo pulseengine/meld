@@ -4592,3 +4592,24 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-12-03T23:00:00Z
+  - id: SR-155
+    type: sw-req
+    title: "An async edge reads parameters passed through the caller's params pointer"
+    status: implemented
+    release: v0.75.0
+    description: "When an async-lower call between fused components has more than four and at most 16 flat parameter values, so that the caller's async lowering passes one pointer to a params area in its memory, meld's start adapter shall take that pointer, load each parameter leaf from the area at its Canonical ABI tuple offset (a bool normalised to 0 or 1, narrow integers sign- or zero-extended), copy strings and lists into the callee's memory with the callee's realloc, and call the callee's async lift with the flat values. The pulseengine:async-edges entry shall record param_kind 1 and param_count 1. Parameters of more than 16 flat values shall be refused (#548)."
+    links:
+      - type: derives-from
+        target: SYS-4
+    fields:
+      verification-criteria: >
+        Fails if five u32 parameters written to the caller's params area do
+        not reach task.return in order, if the edge entry does not record
+        param_kind 1 and param_count 1, if any leaf of (u8, u64, u8, bool,
+        string) is read from another offset than 0, 8, 16, 17 and 20/24, if
+        a stored bool byte 2 reaches the callee as anything but 1, or if the
+        string is not copied into the callee's memory.
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-04T07:00:00Z

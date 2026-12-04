@@ -2382,3 +2382,16 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-12-03T23:00:00Z
+  - id: SWV-165
+    type: sw-verification
+    title: "Verification of SR-155: parameters through the params pointer on an async edge"
+    status: implemented
+    release: v0.75.0
+    description: "meld-core/tests/p3_async_edges_548.rs (tests marked SWV-165) run the start adapter under wasmtime: five u32 values at the caller's params pointer reach task.return as [11, 22, 33, 44, 55], and the section records param_count 1 and param_kind 1; for (u8, u64, u8, bool, string) the callee receives 0x0a, 0x0bbb (low word of the u64 at 8), 0x0c, 1 (byte 2 at 17) and the string copied to 2048 with length 5. Potency, one mutant at a time, each caught: every leaf loaded from offset 0 (2 tests fail), no bool normalisation (1 fails), param_kind written as 0 (1 fails)."
+    links:
+      - type: verifies
+        target: SR-155
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-04T07:00:00Z
