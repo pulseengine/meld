@@ -1,0 +1,18 @@
+Meld v<VERSION> - Static Component Fusion
+Using shared memory
+Compact used-extent rebasing (--pack-rebase): sound only for components that address nothing above their last data segment
+
+Inputs:
+  consumer.comp.wasm (3433 bytes)
+  provider.comp.wasm (5404 bytes)
+
+Fusing 2 components...
+
+Validating output (on by default; --no-validate to skip)...
+  Validation passed
+
+Output: fused.wasm (4877 bytes)
+  Size reduction: 44.8%
+  Time: <TIME>
+
+Fusion complete!
