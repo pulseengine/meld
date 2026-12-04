@@ -2359,7 +2359,7 @@ artifacts:
   - id: SWV-163
     type: sw-verification
     title: "Verification of SR-153: an unmappable interface export is refused"
-    status: implemented
+    status: verified
     release: v0.75.0
     description: "meld-core/tests/component_iface_export_drop.rs: the interface `my:i/api` with a string-taking `len` whose core function is exported plainly as `len` is refused under --memory multi and shared, with an error naming `my:i/api` and `len` (the unfused component returns 5); exported as `my:i/api#len`, it fuses and the fused component returns 5 under both; world functions `ra` and `rb` lifting core exports named `run` in two modules are refused under both (unfused they return 7 and 9). Potency: with meld-core/src/component_wrap.rs at main 369286d, the refusal test fails (the fusion succeeds with no exports) and the control passes; with only the bare-path refusal disabled, the bare test fails."
     links:
@@ -2372,7 +2372,7 @@ artifacts:
   - id: SWV-164
     type: sw-verification
     title: "Verification of SR-154: records and tuples on an async edge"
-    status: implemented
+    status: verified
     release: v0.75.0
     description: "meld-core/tests/p3_async_edges_548.rs (tests marked SWV-164) fuse echo pairs and run the start and return adapters under wasmtime: tuple<u32, u32> reaches task.return unchanged and lands at retptr 0 and 4; in tuple<u8, tuple<u8, u64>> the leaves land at 0, 8 and 16 with the padding untouched; a record {a: u16, b: f64} lands at 0 and 8; in tuple<u32, string> the string is copied into the callee's memory and back into the caller's, (ptr, len) at offset 4; a 17-field tuple result is refused naming task.return. Potency, one mutant at a time, each caught: no alignment of nested members (2 tests fail), every leaf stored at offset 0 (3 fail), the 16-value result limit removed (1 fails)."
     links:
@@ -2385,7 +2385,7 @@ artifacts:
   - id: SWV-165
     type: sw-verification
     title: "Verification of SR-155: parameters through the params pointer on an async edge"
-    status: implemented
+    status: verified
     release: v0.75.0
     description: "meld-core/tests/p3_async_edges_548.rs (tests marked SWV-165) run the start adapter under wasmtime: five u32 values at the caller's params pointer reach task.return as [11, 22, 33, 44, 55], and the section records param_count 1 and param_kind 1; for (u8, u64, u8, bool, string) the callee receives 0x0a, 0x0bbb (low word of the u64 at 8), 0x0c, 1 (byte 2 at 17) and the string copied to 2048 with length 5. Potency, one mutant at a time, each caught: every leaf loaded from offset 0 (2 tests fail), no bool normalisation (1 fails), param_kind written as 0 (1 fails)."
     links:
