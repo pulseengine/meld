@@ -45,13 +45,19 @@
 //! runtime with per-instance handle tables refuses it at load.
 //!
 //! An edge carries primitives, UTF-8 strings, lists of primitives, and records
-//! and tuples of these, at most four flat parameter values (so both sides pass
-//! them flat) and at most one result of at most 16 flat values (what
-//! `task.return` passes flat). A record or tuple parameter is its leaves in
-//! flattening order; a record or tuple result is stored leaf by leaf at its
-//! Canonical ABI offset from retptr. A string or list is copied: the start adapter allocates in the
-//! callee's memory with the callee's realloc and copies the bytes there; the
-//! return adapter allocates in the caller's memory with the caller's realloc,
+//! and tuples of these: at most 16 flat parameter values and at most one
+//! result of at most 16 flat values (what `task.return` passes flat). A record
+//! or tuple parameter is its leaves in flattening order; a record or tuple
+//! result is stored leaf by leaf at its Canonical ABI offset from retptr.
+//!
+//! Over four flat parameter values the caller's async lowering passes one
+//! pointer to its params area (`param_kind` 1, `param_count` 1): the start
+//! adapter loads each leaf from it at its tuple offset (a bool normalised to 0
+//! or 1) and calls the lift with the flat values.
+//!
+//! A string or list is copied: the start adapter allocates in the callee's
+//! memory with the callee's realloc and copies the bytes there; the return
+//! adapter allocates in the caller's memory with the caller's realloc,
 //! copies, and writes `(ptr, len)` at retptr. The resolver refuses every other
 //! signature (`Resolver::extract_async_edges`).
 
@@ -108,8 +114,11 @@ pub struct EdgeRecord {
     pub start: String,
     pub callback: String,
     pub ret: String,
-    /// Core params of the start adapter (always flat in increment 1).
+    /// Core params of the start adapter: the flat values, or 1 (the params
+    /// pointer).
     pub param_count: u32,
+    /// The section's `param_kind`: false = flat (0), true = params pointer (1).
+    pub params_by_pointer: bool,
     pub retptr: bool,
     pub results: Vec<ValType>,
     /// Merged function indices of the three exports, in the order start,
@@ -134,6 +143,30 @@ fn flat(p: PrimitiveValType) -> ValType {
         PrimitiveValType::F32 => ValType::F32,
         PrimitiveValType::F64 => ValType::F64,
         _ => ValType::I32,
+    }
+}
+
+/// The load that reads primitive `p` at its Canonical ABI size, at a constant
+/// byte offset from the address on the stack (narrow integers sign- or
+/// zero-extended as `lift_flat` expects).
+fn load_at(p: PrimitiveValType, memory_index: u32, offset: u32) -> Instruction<'static> {
+    let arg = |align| MemArg {
+        offset: u64::from(offset),
+        align,
+        target: wasm_encoder::MemArgTarget::Memory(memory_index),
+        ordering: None,
+    };
+    match p {
+        PrimitiveValType::Bool | PrimitiveValType::U8 => Instruction::I32Load8U(arg(0)),
+        PrimitiveValType::S8 => Instruction::I32Load8S(arg(0)),
+        PrimitiveValType::U16 => Instruction::I32Load16U(arg(1)),
+        PrimitiveValType::S16 => Instruction::I32Load16S(arg(1)),
+        PrimitiveValType::S32 | PrimitiveValType::U32 | PrimitiveValType::Char => {
+            Instruction::I32Load(arg(2))
+        }
+        PrimitiveValType::S64 | PrimitiveValType::U64 => Instruction::I64Load(arg(3)),
+        PrimitiveValType::F32 => Instruction::F32Load(arg(2)),
+        PrimitiveValType::F64 => Instruction::F64Load(arg(3)),
     }
 }
 
@@ -253,8 +286,15 @@ fn emit_one(
         ));
     }
 
-    // Core signatures.
-    let params: Vec<ValType> = edge.params.iter().flat_map(|v| flat_of(*v)).collect();
+    // Core signatures. Over four flat values the caller passes one pointer
+    // to its params area, and the start adapter takes that pointer.
+    let flat_params: Vec<ValType> = edge.params.iter().flat_map(|v| flat_of(*v)).collect();
+    let by_pointer = edge.params_area.is_some();
+    let params: Vec<ValType> = if by_pointer {
+        vec![ValType::I32]
+    } else {
+        flat_params.clone()
+    };
     let retptr = edge.result.is_some();
     let mut import_params = params.clone();
     if retptr {
@@ -297,7 +337,7 @@ fn emit_one(
         .get(&edge.lower_core_func)
         .cloned()
         .ok_or_else(|| refuse("the caller's lowering options were not found".into()))?;
-    let caller_mem = if params_copy || retptr {
+    let caller_mem = if params_copy || retptr || by_pointer {
         let mem = lower.memory.ok_or_else(|| {
             refuse("the caller's async lowering passes pointers but names no memory".into())
         })?;
@@ -413,9 +453,43 @@ fn emit_one(
     // packed i32, unchanged.
     let start_ty = merger::Merger::find_or_add_type(&mut merged.types, &params, &[ValType::I32]);
     let n_copies = edge.params.iter().filter(|v| is_bytes(v)).count() as u32;
-    let mut start = Function::new([(n_copies, ValType::I32)]);
+    // By pointer, every flat value is first loaded from the params area
+    // into its own local (locals 1..), then handled as a flat value.
+    let mut locals: Vec<(u32, ValType)> = Vec::new();
+    if by_pointer {
+        locals.extend(flat_params.iter().map(|t| (1, *t)));
+    }
+    locals.push((n_copies, ValType::I32));
+    let mut start = Function::new(locals);
     let mut slot = 0u32;
     let mut scratch = params.len() as u32;
+    if let Some(area) = &edge.params_area {
+        let memory = caller_mem.expect("resolved for a params pointer");
+        let mut local = 1u32;
+        for (v, offset) in &area.fields {
+            let loads: Vec<(PrimitiveValType, u32)> = match *v {
+                EdgeValue::Prim(p) => vec![(p, *offset)],
+                EdgeValue::Borrow | EdgeValue::Handle => vec![(PrimitiveValType::U32, *offset)],
+                EdgeValue::Bytes { .. } => vec![
+                    (PrimitiveValType::U32, *offset),
+                    (PrimitiveValType::U32, offset + 4),
+                ],
+            };
+            for (p, at) in loads {
+                start.instruction(&Instruction::LocalGet(0));
+                start.instruction(&load_at(p, memory, at));
+                if matches!(p, PrimitiveValType::Bool) {
+                    // Canonical ABI `convert_int_to_bool`: any nonzero byte is 1.
+                    start.instruction(&Instruction::I32Const(0));
+                    start.instruction(&Instruction::I32Ne);
+                }
+                start.instruction(&Instruction::LocalSet(local));
+                local += 1;
+            }
+        }
+        slot = 1;
+        scratch = local;
+    }
     let mut args: Vec<u32> = Vec::new();
     for v in &edge.params {
         match *v {
@@ -547,6 +621,7 @@ fn emit_one(
         callback: format!("{EXPORT_PREFIX}{n}/callback"),
         ret: format!("{EXPORT_PREFIX}{n}/return"),
         param_count: params.len() as u32,
+        params_by_pointer: by_pointer,
         retptr,
         results,
         funcs: [start_idx, callback, ret_idx],
@@ -650,7 +725,7 @@ impl AsyncEdgePlan {
             name(&mut out, &e.start);
             name(&mut out, &e.callback);
             name(&mut out, &e.ret);
-            out.push(0); // param_kind: flat
+            out.push(u8::from(e.params_by_pointer)); // param_kind: 0 flat, 1 pointer
             uleb(&mut out, e.param_count);
             out.push(u8::from(e.retptr));
             uleb(&mut out, e.results.len() as u32);

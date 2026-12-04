@@ -74,6 +74,10 @@ pub struct AsyncEdge {
     /// (`MAX_FLAT_ASYNC_PARAMS`), so the caller and the callee both pass
     /// them flat.
     pub params: Vec<EdgeValue>,
+    /// Over four flat values, the caller's async lowering passes the
+    /// parameters through a pointer to this area in its memory: `params`
+    /// (same leaves, same order) at their Canonical ABI offsets.
+    pub params_area: Option<EdgeLayout>,
     /// The function's result: none, or one value laid out in memory (a
     /// record or tuple as its leaf values at their Canonical ABI offsets).
     pub result: Option<EdgeLayout>,
@@ -119,6 +123,27 @@ pub struct EdgeLayout {
 }
 
 impl EdgeLayout {
+    /// The layout of a tuple of these members: each aligned to its own
+    /// alignment in order, the whole aligned to the widest. A record and a
+    /// function's parameter list (as a params pointer passes it) lay out
+    /// the same way.
+    pub fn tuple(members: Vec<EdgeLayout>) -> Option<EdgeLayout> {
+        let (mut fields, mut offset, mut align) = (Vec::new(), 0u32, 1u32);
+        for sub in members {
+            offset = offset.checked_next_multiple_of(sub.align)?;
+            for (v, o) in sub.fields {
+                fields.push((v, offset.checked_add(o)?));
+            }
+            offset = offset.checked_add(sub.size)?;
+            align = align.max(sub.align);
+        }
+        Some(EdgeLayout {
+            fields,
+            size: offset.checked_next_multiple_of(align)?,
+            align,
+        })
+    }
+
     /// Flat core values the whole value takes.
     pub fn flat_count(&self) -> usize {
         self.fields.iter().map(|(v, _)| v.flat_count()).sum()
@@ -195,21 +220,11 @@ impl EdgeValue {
                 });
             }
         };
-        let (mut fields, mut offset, mut align) = (Vec::new(), 0u32, 1u32);
-        for m in members {
-            let sub = Self::layout_at(component, m, single_handle_table, depth)?;
-            offset = offset.checked_next_multiple_of(sub.align)?;
-            for (v, o) in sub.fields {
-                fields.push((v, offset.checked_add(o)?));
-            }
-            offset = offset.checked_add(sub.size)?;
-            align = align.max(sub.align);
-        }
-        Some(EdgeLayout {
-            fields,
-            size: offset.checked_next_multiple_of(align)?,
-            align,
-        })
+        let members: Option<Vec<EdgeLayout>> = members
+            .into_iter()
+            .map(|m| Self::layout_at(component, m, single_handle_table, depth))
+            .collect();
+        EdgeLayout::tuple(members?)
     }
 
     /// Flat core values this takes.
@@ -3635,13 +3650,13 @@ impl Resolver {
             let layout = |v: &ComponentValType| EdgeValue::layout(callee, v, single);
             // A record or tuple parameter flattens to its leaves in order,
             // which is exactly its Canonical ABI flat lowering.
-            let params: Option<Vec<EdgeValue>> = params
-                .iter()
-                .map(|(_, v)| layout(v).map(|l| l.fields.into_iter().map(|(e, _)| e)))
-                .try_fold(Vec::new(), |mut acc, leaves| {
-                    acc.extend(leaves?);
-                    Some(acc)
-                });
+            let param_layouts: Option<Vec<EdgeLayout>> =
+                params.iter().map(|(_, v)| layout(v)).collect();
+            let params: Option<Vec<EdgeValue>> = param_layouts.as_ref().map(|ls| {
+                ls.iter()
+                    .flat_map(|l| l.fields.iter().map(|(e, _)| *e))
+                    .collect()
+            });
             let result = match results.as_slice() {
                 [] => Some(None),
                 [(_, v)] => layout(v).map(Some),
@@ -3672,12 +3687,26 @@ impl Resolver {
             {
                 return Err(refuse("a function result cannot carry a borrow"));
             }
-            if params.iter().map(|p| p.flat_count()).sum::<usize>() > 4 {
+            // Over MAX_FLAT_ASYNC_PARAMS (4) the caller's async lowering passes
+            // its parameters through a pointer into its memory, while the
+            // callee's async lift still takes up to MAX_FLAT_PARAMS (16) flat
+            // (both measured with wasm-tools 1.263.0). The start adapter then
+            // loads each leaf from the params area at its tuple offset.
+            let flat_params = params.iter().map(|p| p.flat_count()).sum::<usize>();
+            if flat_params > MAX_FLAT_ASYNC_RESULTS {
                 return Err(refuse(
-                    "the parameters take more than four flat values, so they travel through \
-                     a params pointer, which meld does not copy on an async edge yet",
+                    "the parameters take more than 16 flat values, so the callee's lift takes \
+                     them through a pointer too, which meld does not copy on an async edge yet",
                 ));
             }
+            let params_area = if flat_params > 4 {
+                Some(
+                    EdgeLayout::tuple(param_layouts.unwrap_or_default())
+                        .ok_or_else(|| refuse("the params area overflows u32"))?,
+                )
+            } else {
+                None
+            };
             let copies = params
                 .iter()
                 .chain(result.iter().flat_map(|r| r.fields.iter().map(|(v, _)| v)))
@@ -3713,6 +3742,7 @@ impl Resolver {
                 lower_core_func: lower,
                 callback: (cb_mod, cb_idx),
                 params,
+                params_area,
                 result,
                 callee_memory: options.memory,
                 callee_realloc: options.realloc,

@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Async edges carry parameters through the caller's params pointer (#548). Over four flat values an async lowering passes its parameters as one pointer into the caller's memory, while the callee's async lift still takes up to 16 flat (both limits measured with wasm-tools 1.263.0). The start adapter now takes that pointer, loads each value from the params area at its Canonical ABI tuple offset, normalises a bool to 0 or 1, copies strings and lists into the callee's memory, and calls the lift with flat values. The edge is recorded with `param_kind` 1 and `param_count` 1. Parameters over 16 flat values are still refused.
+
 ### Fixed
 
 - `--component` refuses an exported interface whose function the fused module does not export as `{interface}#{function}` (#486). meld found interface functions only by that core export name, so an interface whose core function had any other name (for example plainly `len`) was dropped from the output: the source exported `my:i/api`, the fused component exported nothing, validated, and meld exited 0. A partly matched interface lost its unmatched functions the same way, and a world function whose core export has another name (two modules each exporting `run`, lifted as `ra` and `rb`) was dropped from the bare-export path. wit-bindgen output always uses the qualified name and is unchanged. `meld-core/tests/component_iface_export_drop.rs` covers both names under `--memory multi` and `shared`.
