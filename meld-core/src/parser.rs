@@ -2160,7 +2160,7 @@ impl ParsedComponent {
 
     /// Position in `types` of component type `type_idx`, following export
     /// aliases.
-    fn type_definition_offset(&self, type_idx: u32) -> Option<usize> {
+    pub(crate) fn type_definition_offset(&self, type_idx: u32) -> Option<usize> {
         let mut idx = type_idx;
         // Follow ExportAlias chains (bounded to prevent infinite loops)
         for _ in 0..self.component_type_defs.len() {

@@ -109,8 +109,8 @@ fn with_a_single_handle_table_the_handle_crosses_and_the_flag_is_set() {
             .validate_all(&fused)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         let section = edge_section(&fused).unwrap_or_else(|| panic!("{name}: no section"));
-        // version 2, flags 1 (single byte), then the v1 header.
-        assert_eq!(&section[..2], &[2, 1], "{name}");
+        // version 3, flags 1 (single byte), then the v1 header.
+        assert_eq!(&section[..2], &[3, 1], "{name}");
     }
 }
 
@@ -124,7 +124,7 @@ fn the_flag_alone_writes_the_section_and_the_default_writes_none() {
     let single = fuse_single(&scalar, false).expect("fuses");
     assert_eq!(
         edge_section(&single),
-        Some(vec![2, 1, 0, 8, 4, 16, 0, 0]),
+        Some(vec![3, 1, 0, 8, 4, 16, 0, 0]),
         "version, flags, max_edges, default bounds, edge_count, type_count"
     );
     let default = fuse(&scalar).expect("fuses");

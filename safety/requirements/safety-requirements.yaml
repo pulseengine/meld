@@ -4633,3 +4633,24 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-12-04T09:00:00Z
+  - id: SR-157
+    type: sw-req
+    title: "The async-edges section describes each stream and future type a built-in names"
+    status: implemented
+    release: v0.76.0
+    description: "meld shall write the pulseengine:async-edges section at version 3 with one type entry per (component, stream or future type) that an emitted built-in import names: kind, owning component, element size and alignment (0 and 1 for an untyped stream or future), the fused memory its read and write built-ins name, an empty adapter name, and the (module, field) of each such import. The section shall be written when there are edges, a flag, or type entries. A type whose element is not copyable as bytes (anything but integers, f32, f64 and padding-free records, tuples and fixed-length lists of those), that meld cannot resolve, or whose built-ins name two fused memories shall get no entry and shall fuse as it did before version 3 (#692, #726; owner decisions 2026-12-04: layout-plus-adapter, and skip rather than refuse)."
+    links:
+      - type: derives-from
+        target: SYS-4
+    fields:
+      verification-criteria: >
+        Fails if the #662 stream<u32> component (both wit-component shapes)
+        does not get exactly one stream entry of component 0 with size 4,
+        align 4, memory 0, an empty adapter and both of its emitted built-in
+        imports; if an untyped stream is not size 0 align 1; if a
+        (tuple u16 u16 u32) element is not size 8 align 4; or if a bool,
+        string or (tuple u8 u32) element gets an entry or stops fusing.
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-04T18:00:00Z
