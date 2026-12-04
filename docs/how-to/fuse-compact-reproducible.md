@@ -16,8 +16,8 @@ SOURCE_DATE_EPOCH=0 meld fuse consumer.comp.wasm provider.comp.wasm --memory sha
 meld prints the inputs, validates the output, and reports its size:
 
 ```text
-Output: fused.wasm (4877 bytes)
-  Size reduction: 44.8%
+Output: fused.wasm (4885 bytes)
+  Size reduction: 44.7%
 ```
 
 `--pack-rebase` is sound only for components that address nothing above

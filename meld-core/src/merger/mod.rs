@@ -485,6 +485,63 @@ impl MergedModule {
     /// Re-resolve every function export that re-exports a module import from
     /// the FINAL `function_index_map` (#504). Call after the last pass that
     /// rewrites map entries; idempotent.
+    /// #475 (owner decision 2026-12-04, `merged-top`): in a fused module with
+    /// one shared memory, the exported `__heap_base` and `__data_end` name a
+    /// new immutable global holding the end of the memory's initial size, the
+    /// top of everything meld laid out (every component's placement and
+    /// meld's own handle tables). They used to name the first input's own,
+    /// unrebased markers, which point into another component's region once
+    /// the inputs are rebased. Each module's own markers are left as they
+    /// are. Nothing changes without a shared-memory placement, with several
+    /// memories (one per `--domain`), with an imported or 64-bit memory, or
+    /// when no input exports the markers.
+    pub fn repoint_heap_markers(&mut self) {
+        if self.placements.is_empty() || self.memories.len() != 1 || self.import_counts.memory != 0
+        {
+            return;
+        }
+        let memory = &self.memories[0];
+        if memory.memory64 {
+            return;
+        }
+        let page = 1u64 << memory.page_size_log2.unwrap_or(16);
+        let Some(top) = memory
+            .minimum
+            .checked_mul(page)
+            .and_then(|t| u32::try_from(t).ok())
+        else {
+            return;
+        };
+        let targets: Vec<usize> = self
+            .exports
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| {
+                matches!(e.kind, EncoderExportKind::Global)
+                    && (e.name == "__heap_base" || e.name == "__data_end")
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
+        let global = self.import_counts.global + self.globals.len() as u32;
+        self.globals.push(MergedGlobal {
+            ty: EncoderGlobalType {
+                val_type: ValType::I32,
+                mutable: false,
+                shared: false,
+            },
+            // The bit pattern of the u32 address.
+            init_expr: ConstExpr::i32_const(top as i32),
+            init_ref_func: None,
+            init_ref_origin: None,
+        });
+        for i in targets {
+            self.exports[i].index = global;
+        }
+    }
+
     pub fn refresh_import_exports(&mut self) {
         for e in &mut self.exports {
             if e.kind != EncoderExportKind::Func {

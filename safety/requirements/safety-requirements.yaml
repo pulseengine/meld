@@ -4613,3 +4613,23 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-12-04T07:00:00Z
+  - id: SR-156
+    type: sw-req
+    title: "A fused module with one shared memory exports __heap_base and __data_end as the top of the merged layout"
+    status: implemented
+    release: v0.76.0
+    description: "When meld fuses into one defined 32-bit shared memory with a placement plan, it shall export __heap_base and __data_end as an immutable global holding the end of that memory's initial size (minimum pages times the page size), which lies above every component's placement and meld's own handle tables, and shall leave each module's own marker globals unchanged. Before this, the exports named the first input's unrebased markers, which point into another component's region once the inputs are rebased (#475; owner decision 2026-12-04, merged-top)."
+    links:
+      - type: derives-from
+        target: SYS-4
+    fields:
+      verification-criteria: >
+        Fails if, for the domains_427 fixtures fused under --memory shared with
+        --address-rebase or --pack-rebase, an exported __heap_base or
+        __data_end differs from the end of the initial memory or lies below
+        the end of any active data segment, or if multi-memory output stops
+        exporting each module's own markers.
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-04T09:00:00Z
