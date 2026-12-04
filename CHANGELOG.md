@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.75.0] - 2026-12-04
+
 ### Added
 
 - Async edges carry parameters through the caller's params pointer (#548). Over four flat values an async lowering passes its parameters as one pointer into the caller's memory, while the callee's async lift still takes up to 16 flat (both limits measured with wasm-tools 1.263.0). The start adapter now takes that pointer, loads each value from the params area at its Canonical ABI tuple offset, normalises a bool to 0 or 1, copies strings and lists into the callee's memory, and calls the lift with flat values. The edge is recorded with `param_kind` 1 and `param_count` 1. Parameters over 16 flat values are still refused.
