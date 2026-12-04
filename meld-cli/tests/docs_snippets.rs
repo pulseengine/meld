@@ -1,4 +1,4 @@
-//! Docs snippets (#743, docs-contribution): every `docs/snippets/<id>.sh`
+//! Docs snippets (#743, docs-contribution): every `docs/snippets/<id>.cmd`
 //! runs here against the `meld` binary of this commit, in an empty directory
 //! holding the `domains_427` fixtures, and its standard output must equal
 //! `<id>.out` after the two declared normalisations (`<VERSION>`, `<TIME>`).
@@ -12,13 +12,13 @@ fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
 }
 
-/// The snippet ids, from the `.sh` files.
+/// The snippet ids, from the `.cmd` files.
 fn snippet_ids() -> Vec<String> {
     let mut ids: Vec<String> = std::fs::read_dir(repo().join("docs/snippets"))
         .expect("docs/snippets exists")
         .filter_map(|e| {
             let p = e.ok()?.path();
-            (p.extension()? == "sh").then(|| p.file_stem()?.to_str().map(str::to_string))?
+            (p.extension()? == "cmd").then(|| p.file_stem()?.to_str().map(str::to_string))?
         })
         .collect();
     ids.sort();
@@ -114,7 +114,7 @@ fn every_snippet_runs_and_matches_its_expected_output() {
     for id in &ids {
         let dir = workdir(id);
         let script =
-            std::fs::read_to_string(repo().join(format!("docs/snippets/{id}.sh"))).unwrap();
+            std::fs::read_to_string(repo().join(format!("docs/snippets/{id}.cmd"))).unwrap();
         let expected =
             std::fs::read_to_string(repo().join(format!("docs/snippets/{id}.out"))).unwrap();
         let got: String = script
@@ -137,7 +137,7 @@ fn pages_show_snippets_verbatim() {
         .expect("the fuse how-to page");
     for id in ["fuse-pack-rebase", "fuse-reproducible"] {
         let script =
-            std::fs::read_to_string(repo().join(format!("docs/snippets/{id}.sh"))).unwrap();
+            std::fs::read_to_string(repo().join(format!("docs/snippets/{id}.cmd"))).unwrap();
         let block = format!("```sh\n{}```", script);
         assert!(
             page.contains(&block),
