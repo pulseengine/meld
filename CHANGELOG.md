@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 
 - Tested docs snippets (#743): `docs/snippets/fuse-pack-rebase` and `fuse-reproducible` (a command and its expected output each) and the how-to page `docs/how-to/fuse-compact-reproducible.md` that shows them. `meld-cli/tests/docs_snippets.rs` runs every snippet against the `meld` binary of the commit on the tracked `domains_427` fixtures, compares the output after two declared normalisations (version banner, timing line), and checks that the page shows each snippet verbatim.
 
+### Changed
+
+- A fused module with one shared memory exports `__heap_base` and `__data_end` as the end of the memory's initial size, the top of everything meld laid out (#475, owner decision 2026-12-04). It exported the first input's own unrebased markers, which lie inside another component's region once the inputs are rebased: for the `domains_427` fixtures under `--address-rebase`, 1048592 while the second component sits at 1114112; now 2228224 (34 pages). Each module's own marker globals are unchanged; the exports name a new immutable global. Multi-memory output, several `--domain` memories, an imported or 64-bit memory, and `--exports world` (which drops the markers) are unchanged.
+
 ## [0.75.0] - 2026-12-04
 
 ### Added

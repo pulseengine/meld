@@ -1925,6 +1925,9 @@ impl Fuser {
         // name what a body `call` of that import names (the adapter), not the
         // callee the merge-time map entry pointed at.
         merged.refresh_import_exports();
+        // #475: after every pass that can add memory (handle tables) and
+        // before `--exports world` drops the markers.
+        merged.repoint_heap_markers();
 
         // #463: `--exports world` cuts the export list down to the outer
         // world. Runs after every pass that adds or renumbers exports and

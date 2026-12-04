@@ -2395,3 +2395,16 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-12-04T07:00:00Z
+  - id: SWV-166
+    type: sw-verification
+    title: "Verification of SR-156: heap markers at the top of the merged layout"
+    status: implemented
+    release: v0.76.0
+    description: "meld-core/tests/heap_base_merged_top_475.rs: the domains_427 fixtures fused with --memory shared and --address-rebase export both markers as 2228224 (34 pages) and with --pack-rebase as 2162688 (33 pages), each at or above every active data segment's end; under --memory multi each module keeps its own __heap_base / __heap_base$0. Potency: with the repoint call removed the shared-memory test fails (the exports read 1048592)."
+    links:
+      - type: verifies
+        target: SR-156
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-04T09:00:00Z

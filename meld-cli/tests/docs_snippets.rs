@@ -152,6 +152,6 @@ fn a_changed_output_fails_the_comparison() {
     // survive normalisation.
     let expected =
         std::fs::read_to_string(repo().join("docs/snippets/fuse-pack-rebase.out")).unwrap();
-    let tampered = expected.replace("(4877 bytes)", "(4878 bytes)");
+    let tampered = expected.replace("(4885 bytes)", "(4886 bytes)");
     assert_ne!(normalise(&tampered), normalise(&expected));
 }

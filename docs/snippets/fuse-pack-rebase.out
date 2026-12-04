@@ -11,8 +11,8 @@ Fusing 2 components...
 Validating output (on by default; --no-validate to skip)...
   Validation passed
 
-Output: fused.wasm (4877 bytes)
-  Size reduction: 44.8%
+Output: fused.wasm (4885 bytes)
+  Size reduction: 44.7%
   Time: <TIME>
 
 Fusion complete!
