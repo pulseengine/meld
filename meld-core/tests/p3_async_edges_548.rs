@@ -425,6 +425,17 @@ const ECHO_CALLER: &str = r#"
 /// except `[task-return]`, which records its arguments.
 type Returned = Arc<Mutex<Vec<Vec<i32>>>>;
 
+/// An argument's low 32 bits (the tests here check i32 values only).
+fn flat_bits(a: &wasmtime::Val) -> i32 {
+    match a {
+        wasmtime::Val::I32(x) => *x,
+        wasmtime::Val::I64(x) => *x as i32,
+        wasmtime::Val::F32(b) => *b as i32,
+        wasmtime::Val::F64(b) => *b as i32,
+        other => panic!("unexpected argument {other:?}"),
+    }
+}
+
 fn instantiate(core: &[u8]) -> (wasmtime::Store<()>, wasmtime::Instance, Returned) {
     use wasmtime::{Config, Engine, Linker, Module, Store};
     let mut config = Config::new();
@@ -450,7 +461,7 @@ fn instantiate(core: &[u8]) -> (wasmtime::Store<()>, wasmtime::Instance, Returne
                     returned
                         .lock()
                         .unwrap()
-                        .push(args.iter().map(|a| a.unwrap_i32()).collect());
+                        .push(args.iter().map(flat_bits).collect());
                     Ok(())
                 } else {
                     Err(wasmtime::Error::msg(format!("unexpected call to {name}")))
@@ -611,14 +622,314 @@ fn string_edge_fuses_under_shared_memory() {
     assert!(section(&core).is_some());
 }
 
+/// An echo pair whose value type is `ty` (`type_defs` declares any named
+/// type it uses, in both components): the lift hands its flat arguments
+/// straight to `task.return`. `flat` is the value's flat core types.
+fn echo_pair(ty: &str, type_defs: &str, flat: &[&str]) -> (String, String) {
+    let params = flat.join(" ");
+    let gets: String = (0..flat.len())
+        .map(|i| format!("(local.get {i}) "))
+        .collect();
+    let callee = format!(
+        r#"
+(component
+  {type_defs}
+  (core module $mm
+    (memory (export "cmem") 1)
+    (global $next (mut i32) (i32.const 2048))
+    (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+      (local $p i32)
+      (local.set $p (global.get $next))
+      (global.set $next (i32.add (global.get $next) (local.get 3)))
+      (local.get $p)))
+  (core instance $mi (instantiate $mm))
+  (alias core export $mi "cmem" (core memory $cmem))
+  (alias core export $mi "cabi_realloc" (core func $crealloc))
+  (core func $tr (canon task.return (result {ty}) (memory $cmem)))
+  (core module $m
+    (import "" "task-return" (func $tr (param {params})))
+    (func (export "[async-lift]local:t/i#echo") (param {params}) (result i32)
+      (call $tr {gets})
+      i32.const 0)
+    (func (export "[callback][async-lift]local:t/i#echo")
+      (param i32 i32 i32) (result i32) i32.const 0))
+  (core instance $trs (export "task-return" (func $tr)))
+  (core instance $ci (instantiate $m (with "" (instance $trs))))
+  (type $ft (func async (param "s" {ty}) (result {ty})))
+  (func $f (type $ft)
+    (canon lift (core func $ci "[async-lift]local:t/i#echo") async
+      (memory $cmem) (realloc $crealloc)
+      (callback (core func $ci "[callback][async-lift]local:t/i#echo"))))
+  (instance $inst {inst_types} (export "echo" (func $f)))
+  (export "local:t/i" (instance $inst)))
+"#,
+        inst_types = if type_defs.is_empty() {
+            String::new()
+        } else {
+            r#"(export "r" (type $r))"#.to_string()
+        },
+    );
+    let (imp_types, imp_ty) = if type_defs.is_empty() {
+        (String::new(), ty.to_string())
+    } else {
+        (
+            format!(
+                r#"(type $r0 {}) (export "r" (type $ri (eq $r0)))"#,
+                type_defs
+                    .trim()
+                    .trim_start_matches("(type $r ")
+                    .strip_suffix(')')
+                    .expect("a `(type $r ...)` definition")
+            ),
+            "$ri".to_string(),
+        )
+    };
+    let caller = format!(
+        r#"
+(component
+  (import "local:t/i" (instance $i
+    {imp_types}
+    (export "echo" (func async (param "s" {imp_ty}) (result {imp_ty})))))
+  (alias export $i "echo" (func $f))
+  (core module $mm
+    (memory (export "mem") 1)
+    (global $next (mut i32) (i32.const 1024))
+    (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+      (local $p i32)
+      (local.set $p (global.get $next))
+      (global.set $next (i32.add (global.get $next) (local.get 3)))
+      (local.get $p)))
+  (core instance $mi (instantiate $mm))
+  (alias core export $mi "mem" (core memory $mem))
+  (alias core export $mi "cabi_realloc" (core func $realloc))
+  (core func $lf (canon lower (func $f) async (memory $mem) (realloc $realloc)))
+  (core module $m
+    (import "local:t/i" "[async-lower]echo" (func (param {params} i32) (result i32)))
+    (func (export "run")))
+  (core instance $imp (export "[async-lower]echo" (func $lf)))
+  (core instance $ci (instantiate $m (with "local:t/i" (instance $imp)))))
+"#
+    );
+    (caller, callee)
+}
+
+/// Fuses an echo pair, checks the section's shape, runs the start adapter
+/// with `args` (which `task.return` must receive unchanged), then the
+/// return adapter with retptr 200, and returns the caller's 32 bytes there.
+fn echo_round_trip(
+    pair: &(String, String),
+    args: &[wasmtime::Val],
+    result_types: &[u8],
+) -> (Vec<u8>, wasmtime::Store<()>, wasmtime::Instance) {
+    use wasmtime::Val;
+    let core = fuse(&[&pair.0, &pair.1]).expect("fuses");
+    wasmparser::Validator::new_with_features(wasmparser::WasmFeatures::all())
+        .validate_all(&core)
+        .expect("fused module validates");
+    let (_, edges, _) = decode(&section(&core).expect("section present"));
+    assert_eq!(
+        (
+            edges[0].param_count,
+            edges[0].retptr,
+            edges[0].results.clone()
+        ),
+        (args.len() as u32, 1, result_types.to_vec()),
+        "flat params, retptr, result types"
+    );
+    let (mut store, instance, _) = instantiate(&core);
+    let start = instance
+        .get_func(&mut store, "pulseengine:async-edge/0/start")
+        .unwrap();
+    let mut out = [Val::I32(-1)];
+    start.call(&mut store, args, &mut out).unwrap();
+    assert_eq!(out[0].unwrap_i32(), 0, "the callee's EXIT code, unchanged");
+    let ret = instance
+        .get_func(&mut store, "pulseengine:async-edge/0/return")
+        .unwrap();
+    let mut ret_args = vec![Val::I32(200)];
+    ret_args.extend(args.iter().cloned());
+    ret.call(&mut store, &ret_args, &mut []).unwrap();
+    let caller_mem = instance.get_memory(&mut store, "mem").unwrap();
+    let mut area = vec![0u8; 32];
+    caller_mem.read(&store, 200, &mut area).unwrap();
+    (area, store, instance)
+}
+
+fn word(area: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(area[at..at + 4].try_into().unwrap())
+}
+
+/// #548: a tuple parameter flattens to its fields and passes through
+/// unchanged; a tuple result is stored field by field at retptr.
+// rivet: verifies SWV-164
+#[test]
+fn tuple_param_and_result_cross_an_async_edge() {
+    use wasmtime::Val;
+    let pair = echo_pair("(tuple u32 u32)", "", &["i32", "i32"]);
+    let (area, _, _) = echo_round_trip(&pair, &[Val::I32(11), Val::I32(22)], &[0x7f, 0x7f]);
+    assert_eq!((word(&area, 0), word(&area, 4)), (11, 22));
+}
+
+/// The return area follows the Canonical ABI layout with nesting: in
+/// `tuple<u8, tuple<u8, u64>>` the inner tuple is aligned to 8, so its u8
+/// lands at 8 and its u64 at 16. Laying out the flattened leaves instead
+/// would put them at 1 and 8.
+// rivet: verifies SWV-164
+#[test]
+fn a_nested_tuple_result_is_stored_at_its_canonical_offsets() {
+    use wasmtime::Val;
+    let pair = echo_pair("(tuple u8 (tuple u8 u64))", "", &["i32", "i32", "i64"]);
+    let big: i64 = 0x0102_0304_0506_0708;
+    let (area, _, _) = echo_round_trip(
+        &pair,
+        &[Val::I32(0xaa), Val::I32(0xbb), Val::I64(big)],
+        &[0x7f, 0x7f, 0x7e],
+    );
+    assert_eq!(area[0], 0xaa, "outer u8 at 0");
+    assert_eq!(area[8], 0xbb, "inner u8 at 8 (inner tuple aligned to 8)");
+    assert_eq!(
+        i64::from_le_bytes(area[16..24].try_into().unwrap()),
+        big,
+        "inner u64 at 16"
+    );
+    assert!(
+        area[1..8].iter().all(|b| *b == 0),
+        "nothing written into the padding: {area:?}"
+    );
+}
+
+/// A string inside a tuple is copied in both directions: the start adapter
+/// into the callee's memory, the return adapter back into the caller's,
+/// writing `(ptr, len)` at the string's offset (4).
+// rivet: verifies SWV-164
+#[test]
+fn a_string_inside_a_tuple_is_copied_both_ways() {
+    use wasmtime::Val;
+    let pair = echo_pair("(tuple u32 string)", "", &["i32", "i32", "i32"]);
+    let core = fuse(&[&pair.0, &pair.1]).expect("fuses");
+    let (mut store, instance, returned) = instantiate(&core);
+    let caller_mem = instance.get_memory(&mut store, "mem").unwrap();
+    caller_mem.write(&mut store, 100, b"hello").unwrap();
+    let start = instance
+        .get_func(&mut store, "pulseengine:async-edge/0/start")
+        .unwrap();
+    let mut out = [Val::I32(-1)];
+    start
+        .call(
+            &mut store,
+            &[Val::I32(7), Val::I32(100), Val::I32(5)],
+            &mut out,
+        )
+        .unwrap();
+    let got = returned.lock().unwrap().clone();
+    assert_eq!(got.len(), 1, "task.return called once: {got:?}");
+    assert_eq!(
+        (got[0][0], got[0][1], got[0][2]),
+        (7, 2048, 5),
+        "u32 unchanged, string copied by the callee's realloc"
+    );
+    let ret = instance
+        .get_func(&mut store, "pulseengine:async-edge/0/return")
+        .unwrap();
+    ret.call(
+        &mut store,
+        &[Val::I32(200), Val::I32(7), Val::I32(2048), Val::I32(5)],
+        &mut [],
+    )
+    .unwrap();
+    let mut area = [0u8; 12];
+    caller_mem.read(&store, 200, &mut area).unwrap();
+    assert_eq!(word(&area, 0), 7);
+    let (rptr, rlen) = (word(&area, 4), word(&area, 8));
+    assert_eq!((rptr, rlen), (1024, 5), "allocated by the caller's realloc");
+    let mut buf = [0u8; 5];
+    caller_mem.read(&store, rptr as usize, &mut buf).unwrap();
+    assert_eq!(&buf, b"hello");
+}
+
+/// A named record, imported by the caller as an instance type export, takes
+/// the same path as a tuple.
+// rivet: verifies SWV-164
+#[test]
+fn record_param_and_result_cross_an_async_edge() {
+    use wasmtime::Val;
+    let pair = echo_pair(
+        "$r",
+        r#"(type $r (record (field "a" u16) (field "b" f64)))"#,
+        &["i32", "f64"],
+    );
+    let (area, _, _) = echo_round_trip(
+        &pair,
+        &[Val::I32(0x1234), Val::F64(2.5f64.to_bits())],
+        &[0x7f, 0x7c],
+    );
+    assert_eq!(u16::from_le_bytes([area[0], area[1]]), 0x1234, "a at 0");
+    assert_eq!(
+        f64::from_le_bytes(area[8..16].try_into().unwrap()),
+        2.5,
+        "b at 8"
+    );
+}
+
+/// A variant still has no copy adapter on an async edge.
 // rivet: verifies SWV-150
 #[test]
-fn tuple_param_is_still_refused() {
-    // An anonymous tuple stands in for the composite types (a record would
-    // need a named type export in the import).
-    let tup = |s: &str| s.replace("string", "(tuple u32 u32)");
-    let err = fuse(&[&tup(ECHO_CALLER), &tup(ECHO_CALLEE)]).expect_err("composites are refused");
-    assert!(err.contains("#548") && err.contains("records"), "{err}");
+fn variant_param_is_still_refused() {
+    let opt = |s: &str| s.replace("string", "(option u32)");
+    let err = fuse(&[&opt(ECHO_CALLER), &opt(ECHO_CALLEE)]).expect_err("variants are refused");
+    assert!(err.contains("#548") && err.contains("variants"), "{err}");
+}
+
+/// A result over 16 flat values comes back through a pointer, which an
+/// async edge does not copy yet.
+// rivet: verifies SWV-164
+#[test]
+fn a_result_over_sixteen_flat_values_is_refused() {
+    let tuple = format!("(tuple {})", vec!["u32"; 17].join(" "));
+    let callee = format!(
+        r#"
+(component
+  (core module $mm (memory (export "cmem") 1))
+  (core instance $mi (instantiate $mm))
+  (alias core export $mi "cmem" (core memory $cmem))
+  (core func $tr (canon task.return (result {tuple}) (memory $cmem)))
+  (core module $m
+    (import "" "task-return" (func $tr (param i32)))
+    (func (export "[async-lift]local:t/i#big") (param i32) (result i32)
+      (call $tr (i32.const 0))
+      i32.const 0)
+    (func (export "[callback][async-lift]local:t/i#big")
+      (param i32 i32 i32) (result i32) i32.const 0))
+  (core instance $trs (export "task-return" (func $tr)))
+  (core instance $ci (instantiate $m (with "" (instance $trs))))
+  (type $ft (func async (param "x" u32) (result {tuple})))
+  (func $f (type $ft)
+    (canon lift (core func $ci "[async-lift]local:t/i#big") async
+      (memory $cmem)
+      (callback (core func $ci "[callback][async-lift]local:t/i#big"))))
+  (instance $inst (export "big" (func $f)))
+  (export "local:t/i" (instance $inst)))
+"#
+    );
+    let caller = format!(
+        r#"
+(component
+  (import "local:t/i" (instance $i
+    (export "big" (func async (param "x" u32) (result {tuple})))))
+  (alias export $i "big" (func $f))
+  (core module $mm (memory (export "mem") 1))
+  (core instance $mi (instantiate $mm))
+  (alias core export $mi "mem" (core memory $mem))
+  (core func $lf (canon lower (func $f) async (memory $mem)))
+  (core module $m
+    (import "local:t/i" "[async-lower]big" (func (param i32 i32) (result i32)))
+    (func (export "run")))
+  (core instance $imp (export "[async-lower]big" (func $lf)))
+  (core instance $ci (instantiate $m (with "local:t/i" (instance $imp)))))
+"#
+    );
+    let err = fuse(&[&caller, &callee]).expect_err("refused");
+    assert!(err.contains("task.return"), "{err}");
 }
 
 /// #666: wit-component routes a lowering that needs a memory through its

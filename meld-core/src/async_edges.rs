@@ -44,9 +44,12 @@
 //! single-handle-table fusion always carries the bit even with no edges: a
 //! runtime with per-instance handle tables refuses it at load.
 //!
-//! An edge carries primitives, UTF-8 strings and lists of primitives, at most
-//! four flat parameter values (so both sides pass them flat) and at most one
-//! result. A string or list is copied: the start adapter allocates in the
+//! An edge carries primitives, UTF-8 strings, lists of primitives, and records
+//! and tuples of these, at most four flat parameter values (so both sides pass
+//! them flat) and at most one result of at most 16 flat values (what
+//! `task.return` passes flat). A record or tuple parameter is its leaves in
+//! flattening order; a record or tuple result is stored leaf by leaf at its
+//! Canonical ABI offset from retptr. A string or list is copied: the start adapter allocates in the
 //! callee's memory with the callee's realloc and copies the bytes there; the
 //! return adapter allocates in the caller's memory with the caller's realloc,
 //! copies, and writes `(ptr, len)` at retptr. The resolver refuses every other
@@ -134,10 +137,11 @@ fn flat(p: PrimitiveValType) -> ValType {
     }
 }
 
-/// The store that writes primitive `p` at its Canonical ABI size.
-fn store(p: PrimitiveValType, memory_index: u32) -> Instruction<'static> {
+/// The store that writes primitive `p` at its Canonical ABI size, at a
+/// constant byte offset from the address on the stack.
+fn store_at(p: PrimitiveValType, memory_index: u32, offset: u32) -> Instruction<'static> {
     let arg = |align| MemArg {
-        offset: 0,
+        offset: u64::from(offset),
         align,
         target: wasm_encoder::MemArgTarget::Memory(memory_index),
         ordering: None,
@@ -285,7 +289,10 @@ fn emit_one(
     // The memories and allocators a copy needs, resolved only when one is.
     let is_bytes = |v: &EdgeValue| matches!(v, EdgeValue::Bytes { .. });
     let params_copy = edge.params.iter().any(is_bytes);
-    let result_copy = edge.result.as_ref().is_some_and(is_bytes);
+    let result_copy = edge
+        .result
+        .as_ref()
+        .is_some_and(|r| r.fields.iter().any(|(v, _)| is_bytes(v)));
     let lower = crate::resolver::core_lower_options(&components[caller])
         .get(&edge.lower_core_func)
         .cloned()
@@ -460,59 +467,66 @@ fn emit_one(
         synthetic_kind: Some(SyntheticKind::AsyncEdgeAdapter),
     });
 
-    // Return adapter: (retptr, flat results...) -> (), storing into the
-    // caller's memory at retptr (a string or list first copied into the
-    // caller's memory with the caller's realloc).
-    let results: Vec<ValType> = edge.result.into_iter().flat_map(flat_of).collect();
+    // Return adapter: (retptr, flat results...) -> (), storing each leaf of
+    // the result into the caller's memory at retptr plus its Canonical ABI
+    // offset (a string or list first copied into the caller's memory with
+    // the caller's realloc).
+    let fields: Vec<(EdgeValue, u32)> = edge
+        .result
+        .as_ref()
+        .map(|r| r.fields.clone())
+        .unwrap_or_default();
+    let results: Vec<ValType> = fields.iter().flat_map(|(v, _)| flat_of(*v)).collect();
     let mut ret_params = vec![ValType::I32];
     ret_params.extend(results.iter().copied());
     let ret_ty = merger::Merger::find_or_add_type(&mut merged.types, &ret_params, &[]);
-    let mut ret = Function::new([(u32::from(result_copy), ValType::I32)]);
-    match edge.result {
-        None => {}
-        Some(EdgeValue::Prim(p)) => {
-            let memory = caller_mem.expect("resolved for retptr");
-            ret.instruction(&Instruction::LocalGet(0));
-            ret.instruction(&Instruction::LocalGet(1));
-            ret.instruction(&store(p, memory));
-        }
-        Some(EdgeValue::Handle) => {
-            let memory = caller_mem.expect("resolved for retptr");
-            ret.instruction(&Instruction::LocalGet(0));
-            ret.instruction(&Instruction::LocalGet(1));
-            ret.instruction(&store(PrimitiveValType::U32, memory));
-        }
-        Some(EdgeValue::Borrow) => {
-            return Err(refuse("a function result cannot be a borrow".into()));
-        }
-        Some(EdgeValue::Bytes { elem_size, align }) => {
-            let memory = caller_mem.expect("resolved for retptr");
-            // locals: 0 retptr, 1 ptr, 2 len, 3 new ptr
-            emit_copy(
-                &mut ret,
-                Copy {
-                    src_ptr: 1,
-                    len: 2,
-                    dst: 3,
-                    elem_size,
-                    align,
-                    realloc: caller_realloc.expect("resolved for result_copy"),
-                    src_mem: callee_mem.expect("resolved for result_copy"),
-                    dst_mem: memory,
-                },
-            );
-            let at = |offset| MemArg {
-                offset,
-                align: 2,
-                target: wasm_encoder::MemArgTarget::Memory(memory),
-                ordering: None,
-            };
-            ret.instruction(&Instruction::LocalGet(0));
-            ret.instruction(&Instruction::LocalGet(3));
-            ret.instruction(&Instruction::I32Store(at(0)));
-            ret.instruction(&Instruction::LocalGet(0));
-            ret.instruction(&Instruction::LocalGet(2));
-            ret.instruction(&Instruction::I32Store(at(4)));
+    let n_result_copies = fields.iter().filter(|(v, _)| is_bytes(v)).count() as u32;
+    let mut ret = Function::new([(n_result_copies, ValType::I32)]);
+    // locals: 0 retptr, 1.. the flat results, then one new pointer per copy
+    let mut slot = 1u32;
+    let mut scratch = 1 + results.len() as u32;
+    for (v, offset) in fields {
+        let memory = caller_mem.expect("resolved for retptr");
+        match v {
+            EdgeValue::Prim(p) => {
+                ret.instruction(&Instruction::LocalGet(0));
+                ret.instruction(&Instruction::LocalGet(slot));
+                ret.instruction(&store_at(p, memory, offset));
+                slot += 1;
+            }
+            EdgeValue::Handle => {
+                ret.instruction(&Instruction::LocalGet(0));
+                ret.instruction(&Instruction::LocalGet(slot));
+                ret.instruction(&store_at(PrimitiveValType::U32, memory, offset));
+                slot += 1;
+            }
+            EdgeValue::Borrow => {
+                return Err(refuse("a function result cannot carry a borrow".into()));
+            }
+            EdgeValue::Bytes { elem_size, align } => {
+                let (ptr, len, new) = (slot, slot + 1, scratch);
+                emit_copy(
+                    &mut ret,
+                    Copy {
+                        src_ptr: ptr,
+                        len,
+                        dst: new,
+                        elem_size,
+                        align,
+                        realloc: caller_realloc.expect("resolved for result_copy"),
+                        src_mem: callee_mem.expect("resolved for result_copy"),
+                        dst_mem: memory,
+                    },
+                );
+                ret.instruction(&Instruction::LocalGet(0));
+                ret.instruction(&Instruction::LocalGet(new));
+                ret.instruction(&store_at(PrimitiveValType::U32, memory, offset));
+                ret.instruction(&Instruction::LocalGet(0));
+                ret.instruction(&Instruction::LocalGet(len));
+                ret.instruction(&store_at(PrimitiveValType::U32, memory, offset + 4));
+                slot += 2;
+                scratch += 1;
+            }
         }
     }
     ret.instruction(&Instruction::End);

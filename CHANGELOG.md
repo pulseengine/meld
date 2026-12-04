@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 
 - `--component` refuses an exported interface whose function the fused module does not export as `{interface}#{function}` (#486). meld found interface functions only by that core export name, so an interface whose core function had any other name (for example plainly `len`) was dropped from the output: the source exported `my:i/api`, the fused component exported nothing, validated, and meld exited 0. A partly matched interface lost its unmatched functions the same way, and a world function whose core export has another name (two modules each exporting `run`, lifted as `ra` and `rb`) was dropped from the bare-export path. wit-bindgen output always uses the qualified name and is unchanged. `meld-core/tests/component_iface_export_drop.rs` covers both names under `--memory multi` and `shared`.
 
+### Added
+
+- Records and tuples cross an async edge (#548). A record or tuple parameter is passed as its fields in flattening order (primitives unchanged, strings and lists of primitives copied into the callee's memory), within the four flat values an async call passes flat. A record or tuple result is stored field by field into the caller's return area at its Canonical ABI offset, nested members aligned to their widest field (in `tuple<u8, tuple<u8, u64>>` the inner u8 lands at 8 and the u64 at 16), with strings and lists copied into the caller's memory. A result of more than 16 flat values, which `task.return` passes through a pointer, is refused. Variants, options, results, nested lists and owned resources are still refused on an async edge. Tests in `meld-core/tests/p3_async_edges_548.rs` run the start and return adapters under wasmtime.
+
 ## [0.74.0] - 2026-12-03
 
 ### Added
