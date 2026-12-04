@@ -2398,7 +2398,7 @@ artifacts:
   - id: SWV-166
     type: sw-verification
     title: "Verification of SR-156: heap markers at the top of the merged layout"
-    status: implemented
+    status: verified
     release: v0.76.0
     description: "meld-core/tests/heap_base_merged_top_475.rs: the domains_427 fixtures fused with --memory shared and --address-rebase export both markers as 2228224 (34 pages) and with --pack-rebase as 2162688 (33 pages), each at or above every active data segment's end; under --memory multi each module keeps its own __heap_base / __heap_base$0. Potency: with the repoint call removed the shared-memory test fails (the exports read 1048592)."
     links:
@@ -2411,7 +2411,7 @@ artifacts:
   - id: SWV-167
     type: sw-verification
     title: "Verification of SR-157: stream and future type entries in the async-edges section"
-    status: implemented
+    status: verified
     release: v0.76.0
     description: "meld-core/tests/stream_type_entries_692.rs decodes the section with its own reader written from the layout posted on meld#692: the #662 stream<u32> component (wit-component 0.243 and 0.263 shapes) gets one entry (stream, component 0, 4/4, memory 0, empty adapter, [stream-new-0]get and [async-lower][stream-write-0]get, each an import of the fused module); an untyped stream is 0/1; the issue_692 (tuple u16 u16 u32) fixture is 8/4; bool, string and (tuple u8 u32) elements fuse and get no entry. cm_wast_ratchet keeps same-component-stream-future.wast fused. async_edges unit tests pin the byte order and the copyable-layout table."
     links:
