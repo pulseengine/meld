@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- `--component` refuses an exported interface whose function the fused module does not export as `{interface}#{function}` (#486). meld found interface functions only by that core export name, so an interface whose core function had any other name (for example plainly `len`) was dropped from the output: the source exported `my:i/api`, the fused component exported nothing, validated, and meld exited 0. A partly matched interface lost its unmatched functions the same way, and a world function whose core export has another name (two modules each exporting `run`, lifted as `ra` and `rb`) was dropped from the bare-export path. wit-bindgen output always uses the qualified name and is unchanged. `meld-core/tests/component_iface_export_drop.rs` covers both names under `--memory multi` and `shared`.
+
 ## [0.74.0] - 2026-12-03
 
 ### Added
