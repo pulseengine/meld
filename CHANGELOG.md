@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Tested docs snippets (#743): `docs/snippets/fuse-pack-rebase` and `fuse-reproducible` (a command and its expected output each) and the how-to page `docs/how-to/fuse-compact-reproducible.md` that shows them. `meld-cli/tests/docs_snippets.rs` runs every snippet against the `meld` binary of the commit on the tracked `domains_427` fixtures, compares the output after two declared normalisations (version banner, timing line), and checks that the page shows each snippet verbatim.
+
 ## [0.75.0] - 2026-12-04
 
 ### Added
