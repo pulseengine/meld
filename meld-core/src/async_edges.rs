@@ -318,7 +318,10 @@ fn describe(owner: &ParsedComponent, future: bool, ty: u32) -> Option<(usize, u3
     let def = owner.type_definition_offset(ty)?;
     let (size, align) = match owner.types.get(def).map(|t| &t.kind) {
         Some(ComponentTypeKind::P3Async(desc)) if desc == what => (0, 1),
-        Some(ComponentTypeKind::P3Async(_)) => copyable_layout(owner, owner.p3_element_type(ty)?)?,
+        // A typed element of 0 bytes would read as untyped: no entry.
+        Some(ComponentTypeKind::P3Async(_)) => {
+            copyable_layout(owner, owner.p3_element_type(ty)?).filter(|&(size, _)| size > 0)?
+        }
         _ => return None,
     };
     Some((def, size, align))
@@ -1146,7 +1149,13 @@ mod tests {
             (V::FixedSizeList(Box::new(p(P::Bool)), 3), None),
         ];
         for (ty, want) in cases {
-            assert_eq!(copyable_layout(&c, &ty), want, "{ty:?}");
+            let got = copyable_layout(&c, &ty);
+            assert_eq!(got, want, "{ty:?}");
+            // kiln refuses a section whose elem_align is not a power of two
+            // or whose elem_size is not a multiple of it.
+            if let Some((size, align)) = got {
+                assert!(align.is_power_of_two() && size % align == 0, "{ty:?}");
+            }
         }
     }
 }
