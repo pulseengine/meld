@@ -679,6 +679,10 @@ pub struct AdapterRequirements {
     /// (see `ParsedComponent::result_memory_checks`). The adapter applies them
     /// to the area the callee's returned pointer names, in callee memory.
     pub result_memory_checks: Vec<crate::parser::MemCheck>,
+    /// #599: the Canonical ABI lifts of the single flat result (see
+    /// `ParsedComponent::flat_result_lifts`). The adapter applies them to the
+    /// value the callee returns, before the caller sees it.
+    pub flat_result_lifts: Vec<crate::parser::FlatParamLift>,
     /// #599: checks on the values the callee receives in memory (the params
     /// area, or flat list params' elements); see
     /// `ParsedComponent::param_value_checks`. Applied before the call, in
@@ -5074,6 +5078,8 @@ impl Resolver {
                                                 results.iter().map(|(_, ty)| ty.clone()).collect();
                                             requirements.result_memory_checks =
                                                 to_component.result_memory_checks(results);
+                                            requirements.flat_result_lifts =
+                                                to_component.flat_result_lifts(results);
                                             // #272 inc 5c-a: stash the WIT param types so the
                                             // async cross-encoding guard + `emit_param_copy_step`
                                             // nested-param walk recover string-ness via
@@ -5450,6 +5456,8 @@ impl Resolver {
                                         results.iter().map(|(_, ty)| ty.clone()).collect();
                                     requirements.result_memory_checks =
                                         to_component.result_memory_checks(results);
+                                    requirements.flat_result_lifts =
+                                        to_component.flat_result_lifts(results);
                                     // #272 inc 5c-a: stash WIT param types (param-side
                                     // mirror), PER-POINTER-PAIR in lockstep with
                                     // `param_copy_layouts` / `pointer_pair_positions` so the

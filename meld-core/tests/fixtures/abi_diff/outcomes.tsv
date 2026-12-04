@@ -18,6 +18,18 @@ issue599-list-bool-in-memory	multi	match	-	#599: bool/flags normalised in memory
 issue599-list-bool-in-memory	shared	fused-trap	-	#599: a malformed bool byte traps under shared (stricter than spec, owner decision)
 issue599-list-u8-in-memory-control	multi	match	-
 issue599-list-u8-in-memory-control	shared	match	-
+issue599-result-bool_2	multi	match	-
+issue599-result-bool_2	shared	match	-
+issue599-result-char_d800	multi	match-trap	-
+issue599-result-char_d800	shared	match-trap	-
+issue599-result-s16_40000	multi	match	-
+issue599-result-s16_40000	shared	match	-
+issue599-result-s8_200	multi	match	-
+issue599-result-s8_200	shared	match	-
+issue599-result-u16_65536	multi	match	-
+issue599-result-u16_65536	shared	match	-
+issue599-result-u8_300	multi	match	-
+issue599-result-u8_300	shared	match	-
 issue599-s16_40000	multi	match	-
 issue599-s16_40000	shared	match	-
 issue599-s8_200	multi	match	-

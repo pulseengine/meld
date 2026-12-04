@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- A flat `bool`, `u8`, `u16`, `s8`, `s16`, `flags` or `char` result is lifted as the Canonical ABI's `lift_flat` does before the fused caller sees it (#599). A callee returning 300 for a `u8` result gave the fused caller 300 under multi and shared memory, where the unfused component gives 44; likewise bool 2 -> 1, u16 65536 -> 0, s8 200 -> -56, s16 40000 -> -25536, and a `char` 0xD800 now traps as unfused. Params were fixed in v0.70.0 (#625); results that go through the return area were already checked.
+
 ## [0.76.0] - 2026-12-04
 
 ### Added
