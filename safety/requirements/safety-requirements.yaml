@@ -4572,3 +4572,23 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-12-03T21:00:00Z
+  - id: SR-154
+    type: sw-req
+    title: "Records and tuples cross an async edge, laid out at their Canonical ABI offsets"
+    status: implemented
+    release: v0.75.0
+    description: "For an async-lower call between fused components, meld shall carry record and tuple parameters and results whose leaves are values an edge already carries (primitives, UTF-8 strings, lists of primitives, borrows of the callee's resources as parameters, and stream or future handles with --handle-table single). A parameter shall be passed as its leaves in flattening order, within four flat values. A result shall be stored by the return adapter leaf by leaf at retptr plus the leaf's Canonical ABI offset, each record or tuple aligned to its widest member, strings and lists copied into the caller's memory with the caller's realloc. A result of more than 16 flat values (passed by `task.return` through a pointer) shall be refused, as shall variants, options, results, nested lists and owned resources (#548)."
+    links:
+      - type: derives-from
+        target: SYS-4
+    fields:
+      verification-criteria: >
+        Fails if a tuple or record parameter does not reach task.return
+        unchanged, if any leaf of a tuple, nested tuple or record result is
+        not at its Canonical ABI offset in the caller's return area, if a
+        string inside a tuple is not copied in both directions, or if a
+        result over 16 flat values or a variant fuses.
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-03T23:00:00Z

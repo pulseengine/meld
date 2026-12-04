@@ -74,8 +74,9 @@ pub struct AsyncEdge {
     /// (`MAX_FLAT_ASYNC_PARAMS`), so the caller and the callee both pass
     /// them flat.
     pub params: Vec<EdgeValue>,
-    /// The function's result: none or one value.
-    pub result: Option<EdgeValue>,
+    /// The function's result: none, or one value laid out in memory (a
+    /// record or tuple as its leaf values at their Canonical ABI offsets).
+    pub result: Option<EdgeLayout>,
     /// The callee lift's `memory` option (component core memory index).
     pub callee_memory: Option<u32>,
     /// The callee lift's `realloc` option (component core func index).
@@ -100,7 +101,117 @@ pub enum EdgeValue {
     Handle,
 }
 
+/// A value as the Canonical ABI lays it out in memory: its leaf edge values
+/// in flattening order, each at its byte offset, with the value's size and
+/// alignment. A record or tuple is its fields, each aligned to the field's
+/// own alignment (a nested record to its widest member); anything else is
+/// one leaf at offset 0.
+/// Flat values `canon task.return` passes before it switches to a pointer
+/// (`MAX_FLAT_PARAMS`): wasm-tools 1.263.0 validates a 16-field `u32` record
+/// returned as 16 `i32` params and requires the `memory` option at 17.
+pub const MAX_FLAT_ASYNC_RESULTS: usize = 16;
+
+#[derive(Debug, Clone)]
+pub struct EdgeLayout {
+    pub fields: Vec<(EdgeValue, u32)>,
+    pub size: u32,
+    pub align: u32,
+}
+
+impl EdgeLayout {
+    /// Flat core values the whole value takes.
+    pub fn flat_count(&self) -> usize {
+        self.fields.iter().map(|(v, _)| v.flat_count()).sum()
+    }
+}
+
 impl EdgeValue {
+    /// Canonical ABI size and alignment of the value in memory.
+    pub fn size_align(self) -> (u32, u32) {
+        use crate::parser::PrimitiveValType as P;
+        match self {
+            EdgeValue::Prim(p) => {
+                let s = match p {
+                    P::Bool | P::S8 | P::U8 => 1,
+                    P::S16 | P::U16 => 2,
+                    P::S32 | P::U32 | P::F32 | P::Char => 4,
+                    P::S64 | P::U64 | P::F64 => 8,
+                };
+                (s, s)
+            }
+            EdgeValue::Bytes { .. } => (8, 4),
+            EdgeValue::Borrow | EdgeValue::Handle => (4, 4),
+        }
+    }
+
+    /// The memory layout of a component value type: a record or tuple
+    /// (followed through type aliases) as its leaves, anything else as the
+    /// one value [`EdgeValue::classify`] gives. `None` when any leaf is a
+    /// type meld does not carry.
+    pub fn layout(
+        component: &ParsedComponent,
+        ty: &crate::parser::ComponentValType,
+        single_handle_table: bool,
+    ) -> Option<EdgeLayout> {
+        Self::layout_at(
+            component,
+            ty,
+            single_handle_table,
+            component.types.len() + 1,
+        )
+    }
+
+    fn layout_at(
+        component: &ParsedComponent,
+        ty: &crate::parser::ComponentValType,
+        single_handle_table: bool,
+        depth: usize,
+    ) -> Option<EdgeLayout> {
+        use crate::parser::ComponentValType as V;
+        // Bounded: nesting deeper than the type table is malformed.
+        let depth = depth.checked_sub(1)?;
+        let mut t = ty;
+        for _ in 0..=component.types.len() {
+            match t {
+                V::Type(idx) => match component.get_type_definition(*idx) {
+                    Some(crate::parser::ComponentType {
+                        kind: ComponentTypeKind::Defined(d),
+                    }) => t = d,
+                    _ => break,
+                },
+                _ => break,
+            }
+        }
+        let members: Vec<&V> = match t {
+            V::Record(fields) => fields.iter().map(|(_, f)| f).collect(),
+            V::Tuple(items) => items.iter().collect(),
+            _ => {
+                let v = Self::classify(component, ty, single_handle_table)?;
+                let (size, align) = v.size_align();
+                return Some(EdgeLayout {
+                    fields: vec![(v, 0)],
+                    size,
+                    align,
+                });
+            }
+        };
+        let (mut fields, mut offset, mut align) = (Vec::new(), 0u32, 1u32);
+        for m in members {
+            let sub = Self::layout_at(component, m, single_handle_table, depth)?;
+            offset = offset.checked_next_multiple_of(sub.align)?;
+            for (v, o) in sub.fields {
+                fields.push((v, offset.checked_add(o)?));
+            }
+            offset = offset.checked_add(sub.size)?;
+            align = align.max(sub.align);
+        }
+        Some(EdgeLayout {
+            fields,
+            size: offset.checked_next_multiple_of(align)?,
+            align,
+        })
+    }
+
     /// Flat core values this takes.
     pub fn flat_count(self) -> usize {
         match self {
@@ -3521,22 +3632,46 @@ impl Resolver {
                 return Err(refuse("the callee's function type could not be resolved"));
             };
             let single = self.handle_table == crate::HandleTable::Single;
-            let classify = |v: &ComponentValType| EdgeValue::classify(callee, v, single);
-            let params: Option<Vec<_>> = params.iter().map(|(_, v)| classify(v)).collect();
+            let layout = |v: &ComponentValType| EdgeValue::layout(callee, v, single);
+            // A record or tuple parameter flattens to its leaves in order,
+            // which is exactly its Canonical ABI flat lowering.
+            let params: Option<Vec<EdgeValue>> = params
+                .iter()
+                .map(|(_, v)| layout(v).map(|l| l.fields.into_iter().map(|(e, _)| e)))
+                .try_fold(Vec::new(), |mut acc, leaves| {
+                    acc.extend(leaves?);
+                    Some(acc)
+                });
             let result = match results.as_slice() {
                 [] => Some(None),
-                [(_, v)] => classify(v).map(Some),
+                [(_, v)] => layout(v).map(Some),
                 _ => None,
             };
             let (Some(params), Some(result)) = (params, result) else {
                 return Err(refuse(
                     "meld carries primitives, UTF-8 strings, lists of primitives, borrowed \
-                     resources and (with --handle-table single) stream and future handles, \
-                     and at most one result, on an async edge so far; records, variants, \
-                     nested lists, owned resources and other types need copy adapters that \
-                     are not implemented yet",
+                     resources, (with --handle-table single) stream and future handles, and \
+                     records and tuples of these, with at most one result, on an async edge \
+                     so far; variants, options, results, nested lists, owned resources and \
+                     other types need copy adapters that are not implemented yet",
                 ));
             };
+            if result
+                .as_ref()
+                .is_some_and(|r| r.flat_count() > MAX_FLAT_ASYNC_RESULTS)
+            {
+                return Err(refuse(
+                    "the result takes more flat values than `task.return` passes flat, so \
+                     the callee returns it through a pointer, which meld does not copy on an \
+                     async edge yet",
+                ));
+            }
+            if result
+                .as_ref()
+                .is_some_and(|r| r.fields.iter().any(|(v, _)| matches!(v, EdgeValue::Borrow)))
+            {
+                return Err(refuse("a function result cannot carry a borrow"));
+            }
             if params.iter().map(|p| p.flat_count()).sum::<usize>() > 4 {
                 return Err(refuse(
                     "the parameters take more than four flat values, so they travel through \
@@ -3545,7 +3680,7 @@ impl Resolver {
             }
             let copies = params
                 .iter()
-                .chain(result.iter())
+                .chain(result.iter().flat_map(|r| r.fields.iter().map(|(v, _)| v)))
                 .any(|v| matches!(v, EdgeValue::Bytes { .. }));
             if copies {
                 use crate::parser::CanonStringEncoding as Enc;
