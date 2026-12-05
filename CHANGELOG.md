@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+
+- wasmtime, wasmtime-wasi and wasmtime-environ 50.0.3 -> 51.0.1 (cranelift 0.138.1) for RUSTSEC-2026-0633..0648 (memory corruption on component instantiation, Cranelift overflows, a table.grow segfault). They are dev-dependencies of meld-core only: the meld binaries do not link wasmtime, so the exposure was test and CI hosts.
+
 ### Added
 
 - A test that a single pure synchronous component (one memory, no imports, no async) fuses into a core module with one memory, no imports and its exports unchanged, the shape synth compiles (#749, zwinger-core). Measured by hand: synth 0.90.0 compiles the fused module for Cortex-M.

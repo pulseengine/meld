@@ -993,7 +993,7 @@ fn run_imported_arena(marker: Option<i32>) {
     let mut store = Store::new(&engine, ());
     let imported = wasmtime::Memory::new(
         &mut store,
-        RuntimeMemoryType::new(min_pages as u32, Some(max_pages as u32)),
+        RuntimeMemoryType::new(min_pages as u32, Some(max_pages as u32)).expect("memory type"),
     )
     .unwrap();
     let mut linker = Linker::new(&engine);

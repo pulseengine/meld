@@ -42,6 +42,7 @@ use wasmtime_environ::component::{
     ComponentTranslation, ComponentTypesBuilder, CoreDef, Export, ExportItem, GlobalInitializer,
     InstantiateModule, StringEncoding, Trampoline, Translator,
 };
+use wasmtime_environ::prelude::TryClone;
 use wasmtime_environ::wasmparser::{Validator, WasmFeatures};
 use wasmtime_environ::{
     EntityIndex, Initializer, ModuleTranslation, PrimaryMap, ScopeVec, StaticModuleIndex, Tunables,
@@ -145,17 +146,17 @@ fn facts(
             GlobalInitializer::ExtractMemory(e) => {
                 memories.insert(
                     e.index,
-                    CoreDef::Export(e.export.clone().map_index(EntityIndex::Memory)),
+                    CoreDef::Export(e.export.clone_panic_on_oom().map_index(EntityIndex::Memory)),
                 );
             }
             GlobalInitializer::ExtractRealloc(e) => {
-                reallocs.insert(e.index, e.def.clone());
+                reallocs.insert(e.index, e.def.clone_panic_on_oom());
             }
             GlobalInitializer::ExtractPostReturn(e) => {
-                post_returns.insert(e.index, e.def.clone());
+                post_returns.insert(e.index, e.def.clone_panic_on_oom());
             }
             GlobalInitializer::ExtractCallback(e) => {
-                callbacks.insert(e.index, e.def.clone());
+                callbacks.insert(e.index, e.def.clone_panic_on_oom());
             }
             GlobalInitializer::LowerImport { index, import } => {
                 lowered_imports.insert(*index, *import);
@@ -204,7 +205,7 @@ fn facts(
     for (_, tramp) in t.trampolines.iter() {
         if let Trampoline::LowerImport { index, options, .. } = tramp {
             let (import, names) = &c.imports[lowered_imports[index]];
-            let mut path = c.import_types[*import].0.clone();
+            let mut path = c.import_types[*import].0.to_string();
             for n in names {
                 path.push('/');
                 path.push_str(n);
