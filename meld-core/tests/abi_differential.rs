@@ -387,6 +387,34 @@ fn flat_params_are_normalised_as_lift_flat_does() {
     }
 }
 
+// rivet: verifies SR-158
+// rivet: verifies SWV-168
+#[test]
+fn a_flat_result_is_lifted_as_lift_flat_does() {
+    // The callee's core function returns the raw i32 (2, 300, 65536, 200,
+    // 40000, 0xD800) for a bool / u8 / u16 / s8 / s16 / char result. Before
+    // this fix the fused caller received the raw value.
+    for name in [
+        "issue599-result-bool_2",
+        "issue599-result-u8_300",
+        "issue599-result-u16_65536",
+        "issue599-result-s8_200",
+        "issue599-result-s16_40000",
+        "issue599-result-char_d800",
+    ] {
+        let bytes = wat::parse_file(dir().join(format!("{name}.wat"))).unwrap();
+        let want = run_unfused(&bytes);
+        assert!(
+            matches!(want, Run::Ok(_) | Run::Trap),
+            "{name}: unfused reference: {want:?}"
+        );
+        for (label, strategy) in STRATEGIES {
+            let got = run_fused(&bytes, strategy);
+            assert_eq!(got, Ok(want.clone()), "{name} {label}");
+        }
+    }
+}
+
 // rivet: verifies SR-133
 // rivet: verifies SWV-147
 #[test]

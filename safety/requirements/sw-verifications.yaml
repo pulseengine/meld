@@ -2421,3 +2421,16 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-12-04T18:00:00Z
+  - id: SWV-168
+    type: sw-verification
+    title: "Verification of SR-158: flat results lifted as lift_flat does"
+    status: implemented
+    release: v0.77.0
+    description: "meld-core/tests/abi_differential.rs a_flat_result_is_lifted_as_lift_flat_does runs the six issue599-result fixtures unfused (wasmtime) and fused under multi and shared memory and requires the same value or trap. The six fixtures are rows of the differential ledger outcomes.tsv (match, and match-trap for the char). Mutants: removing the post-call lift, or dropping it from the inline guard, fails the test."
+    links:
+      - type: verifies
+        target: SR-158
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-04T22:30:00Z

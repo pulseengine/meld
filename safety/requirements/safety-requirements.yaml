@@ -4654,3 +4654,22 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-12-04T18:00:00Z
+  - id: SR-158
+    type: sw-req
+    title: "A flat bool, narrow-integer, flags or char result is lifted as lift_flat does before the caller sees it"
+    status: implemented
+    release: v0.77.0
+    description: "When a fused cross-component call returns a single flat value, the adapter shall apply the Canonical ABI's lift_flat to it: bool becomes x != 0, u8 and u16 are masked to 8 and 16 bits, s8 and s16 are sign-extended from them, flags are masked to the declared labels, and a char outside the Unicode scalar values or a case index at or above the case count traps. Measured on main fe5790c (#599): a callee returning 2 / 300 / 65536 / 200 / 40000 for a bool / u8 / u16 / s8 / s16 result reached the fused caller unchanged under multi and shared memory, where the unfused component gives 1 / 44 / 0 / -56 / -25536. The adapter is never inlined away while it owes such a lift. Results of more than one flat value go through the return area, which #634 already checks. The case-index trap has no fixture yet."
+    links:
+      - type: derives-from
+        target: SYS-4
+    fields:
+      verification-criteria: >
+        Fails if any of the issue599-result fixtures (bool 2, u8 300,
+        u16 65536, s8 200, s16 40000, char 0xD800) gives a fused result,
+        under multi or shared memory, that differs from the unfused
+        wasmtime run (a value, or a trap for the char).
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-04T22:30:00Z

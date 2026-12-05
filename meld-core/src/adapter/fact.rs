@@ -5757,6 +5757,77 @@ fn emit_string_validate(
     }
 }
 
+/// #599: the Canonical ABI's `lift_flat` on the callee's single flat result,
+/// the i32 on top of the stack right after `call target`. The same lifts as
+/// [`prepend_flat_param_lifts`] applies to params: `bool` becomes `x != 0`,
+/// `u8`/`u16` and `flags` are masked, `s8`/`s16` sign-extended, and a `char`
+/// outside the Unicode scalar values or a case index at or above the case
+/// count traps. `tmp` is a free i32 local; the value is left on the stack.
+fn emit_flat_result_lifts(out: &mut Function, lifts: &[crate::parser::FlatParamLift], tmp: u32) {
+    use crate::parser::FlatParamLift as L;
+    if lifts.is_empty() {
+        return;
+    }
+    out.instruction(&Instruction::LocalSet(tmp));
+    for &lift in lifts {
+        let trap_if = |out: &mut Function| {
+            out.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
+            out.instruction(&Instruction::Unreachable);
+            out.instruction(&Instruction::End);
+        };
+        match lift {
+            L::Char => {
+                out.instruction(&Instruction::LocalGet(tmp));
+                out.instruction(&Instruction::I32Const(0x11_0000));
+                out.instruction(&Instruction::I32GeU);
+                out.instruction(&Instruction::LocalGet(tmp));
+                out.instruction(&Instruction::I32Const(0xFFFF_F800_u32 as i32));
+                out.instruction(&Instruction::I32And);
+                out.instruction(&Instruction::I32Const(0xD800));
+                out.instruction(&Instruction::I32Eq);
+                out.instruction(&Instruction::I32Or);
+                trap_if(out);
+            }
+            L::Discriminant(n) => {
+                out.instruction(&Instruction::LocalGet(tmp));
+                out.instruction(&Instruction::I32Const(n as i32));
+                out.instruction(&Instruction::I32GeU);
+                trap_if(out);
+            }
+            L::Bool => {
+                out.instruction(&Instruction::LocalGet(tmp));
+                out.instruction(&Instruction::I32Const(0));
+                out.instruction(&Instruction::I32Ne);
+                out.instruction(&Instruction::LocalSet(tmp));
+            }
+            L::U8 | L::U16 | L::FlagsMask(_) => {
+                let mask = match lift {
+                    L::U8 => 0xFF,
+                    L::U16 => 0xFFFF,
+                    L::FlagsMask(m) => m,
+                    _ => unreachable!(),
+                };
+                out.instruction(&Instruction::LocalGet(tmp));
+                out.instruction(&Instruction::I32Const(mask as i32));
+                out.instruction(&Instruction::I32And);
+                out.instruction(&Instruction::LocalSet(tmp));
+            }
+            L::S8 | L::S16 => {
+                out.instruction(&Instruction::LocalGet(tmp));
+                out.instruction(&if lift == L::S8 {
+                    Instruction::I32Extend8S
+                } else {
+                    Instruction::I32Extend16S
+                });
+                out.instruction(&Instruction::LocalSet(tmp));
+            }
+            // A list or string flattens to two values, never one.
+            L::List { .. } | L::String => {}
+        }
+    }
+    out.instruction(&Instruction::LocalGet(tmp));
+}
+
 /// #599: around every `call target` in an adapter body, check the values the
 /// callee receives and returns in memory, as the Canonical ABI's lift and
 /// load do: a `char` must be a Unicode scalar value, a case index must be
@@ -5782,13 +5853,14 @@ fn splice_call_checks(
     target: u32,
     param_checks: &[crate::parser::ParamCheck],
     result_checks: &[crate::parser::MemCheck],
+    result_lifts: &[crate::parser::FlatParamLift],
     callee_memory: u32,
     crosses_memory: bool,
     param_encoding: StringEncoding,
     result_encoding: StringEncoding,
 ) -> Result<Function> {
     use crate::parser::ParamCheck;
-    if param_checks.is_empty() && result_checks.is_empty() {
+    if param_checks.is_empty() && result_checks.is_empty() && result_lifts.is_empty() {
         return Ok(body);
     }
     let err = |e: String| crate::Error::AdapterGeneration(format!("#599: adapter body: {e}"));
@@ -5915,6 +5987,7 @@ fn splice_call_checks(
             out.instruction(&Instruction::LocalTee(area));
             emit_mem_checks(&mut out, result_checks, area, &ctx, 0);
         }
+        emit_flat_result_lifts(&mut out, result_lifts, area);
         last = end;
         spliced += 1;
     }
@@ -6274,6 +6347,7 @@ impl FactStyleGenerator {
                 signatures_match: self.signatures_match(site, merged),
                 has_value_checks: !site.requirements.flat_param_lifts.is_empty()
                     || !site.requirements.result_memory_checks.is_empty()
+                    || !site.requirements.flat_result_lifts.is_empty()
                     || !site.requirements.param_value_checks.is_empty(),
             },
         )?;
@@ -6366,6 +6440,7 @@ impl FactStyleGenerator {
                 target_func,
                 &site.requirements.param_value_checks,
                 &site.requirements.result_memory_checks,
+                &site.requirements.flat_result_lifts,
                 options.callee_memory,
                 options.caller_memory != options.callee_memory,
                 options.caller_string_encoding,
@@ -6427,6 +6502,7 @@ impl FactStyleGenerator {
             target_function,
             &site.requirements.param_value_checks,
             &site.requirements.result_memory_checks,
+            &site.requirements.flat_result_lifts,
             options.callee_memory,
             options.caller_memory != options.callee_memory,
             options.caller_string_encoding,
@@ -14595,6 +14671,7 @@ mod tests {
             0,
             &[],
             &checks,
+            &[],
             0,
             true,
             super::StringEncoding::Utf8,
@@ -14669,6 +14746,7 @@ mod tests {
                 0,
                 &[],
                 &checks,
+                &[],
                 0,
                 true,
                 super::StringEncoding::Utf8,
@@ -14707,6 +14785,7 @@ mod tests {
                 &params,
                 0,
                 &checks,
+                &[],
                 &[],
                 0,
                 true,
@@ -14919,6 +14998,7 @@ mod tests {
                 0,
                 &[],
                 &checks,
+                &[],
                 0,
                 crosses_memory,
                 super::StringEncoding::Utf8,

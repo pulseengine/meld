@@ -3237,6 +3237,30 @@ impl ParsedComponent {
     /// Empty when the results are returned flat. Values reached through a
     /// list pointer and normalising writes (bool, narrow ints, flags) are not
     /// covered.
+    /// #599: what the Canonical ABI's `lift_flat` does to the one flat
+    /// result, when the results flatten to a single value (more than one goes
+    /// through the return area, see [`Self::result_memory_checks`]). The same
+    /// lifts as for a flat param: `bool` becomes `x != 0`, `u8`/`u16` are
+    /// masked, `s8`/`s16` sign-extended, `flags` masked to the declared
+    /// labels, a `char` and a case index are checked.
+    pub fn flat_result_lifts(
+        &self,
+        results: &[(Option<String>, ComponentValType)],
+    ) -> Vec<FlatParamLift> {
+        let flat: u32 = results.iter().map(|(_, t)| self.flat_count(t)).sum();
+        if flat != 1 {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for (_, ty) in results {
+            self.collect_flat_lifts(ty, 0, &mut out);
+        }
+        out.into_iter()
+            .filter(|(slot, _)| *slot == 0)
+            .map(|(_, lift)| lift)
+            .collect()
+    }
+
     pub fn result_memory_checks(
         &self,
         results: &[(Option<String>, ComponentValType)],
