@@ -17,6 +17,11 @@ on:
         description: 'Existing release tag to (re)generate the report for (e.g. v1.2.3)'
         required: true
         type: string
+      rivet-version:
+        description: "rivet for the report. v0.76.0 and older tags carry the cited-source lists rivet 0.40+ rejects; regenerate those with v0.22.0"
+        required: false
+        default: v0.43.3
+        type: string
 
 permissions:
   contents: write
@@ -43,13 +48,15 @@ jobs:
 
       - name: Generate compliance report
         id: report
-        # Held at v0.22.0: the v0.40.0 action fails the job when `rivet validate`
-        # fails, and 0.40 rejects meld's multi-citation cited-source lists (43
-        # diagnostics on SR-32..SR-74). Bump once pulseengine/rivet#1106 lands.
+        # rivet 0.43.3, the version the "Rivet validate (no errors)" PR job uses.
+        # The action fails the job when `rivet validate` fails; meld validates
+        # with 0 errors since #752. Tags up to v0.76.0 still carry the old
+        # cited-source lists: regenerate those with the rivet-version input set
+        # to v0.22.0.
         uses: pulseengine/rivet/.github/actions/compliance@3422f42e8461b17ec08dcfb6be215535cc9ede38 # v0.43.3
         with:
           theme: dark
-          rivet-version: v0.22.0
+          rivet-version: ${{ inputs.rivet-version || 'v0.43.3' }}
           include-data-formats: true
           report-label: ${{ steps.tag.outputs.tag }}
           archive: 'true'
