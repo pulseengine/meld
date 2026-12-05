@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- A test that a single pure synchronous component (one memory, no imports, no async) fuses into a core module with one memory, no imports and its exports unchanged, the shape synth compiles (#749, zwinger-core). Measured by hand: synth 0.90.0 compiles the fused module for Cortex-M.
+
 ### Fixed
 
 - A flat `bool`, `u8`, `u16`, `s8`, `s16`, `flags` or `char` result is lifted as the Canonical ABI's `lift_flat` does before the fused caller sees it (#599). A callee returning 300 for a `u8` result gave the fused caller 300 under multi and shared memory, where the unfused component gives 44; likewise bool 2 -> 1, u16 65536 -> 0, s8 200 -> -56, s16 40000 -> -25536, and a `char` 0xD800 now traps as unfused. Params were fixed in v0.70.0 (#625); results that go through the return area were already checked.
