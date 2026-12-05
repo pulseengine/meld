@@ -922,19 +922,17 @@ artifacts:
       returns from stackful mode are deferred to a follow-up under
       the same issue. Documented in ADR-1 addendums 2026-05-13 (a)
       and 2026-05-13 (b).
+      Also cites https://github.com/pulseengine/meld/issues/140.
     status: verified
     tags: [roadmap, p3-async, v0.8.0]
     links:
       - type: derives-from
         target: SYS-5
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/94"
-        kind: github
-        last-checked: 2026-06-24
-      - uri: "https://github.com/pulseengine/meld/issues/140"
-        kind: github
-        last-checked: 2026-06-24
     fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/94"
+        kind: github
+        last-checked: 2026-06-24
       implementation:
         - meld-core/src/p3_async.rs        # ABI foundation (Phase 1)
         - meld-core/src/adapter/fact.rs    # trampoline emitter (Phase 2)
@@ -968,19 +966,17 @@ artifacts:
       ABI's caller-buffer contract (stream_read(handle, buf_ptr, …))
       requires a copy into the caller's buffer regardless; fusion removes
       the double host round-trip per chunk.
+      Also cites https://github.com/pulseengine/meld/issues/141.
     status: verified
     tags: [roadmap, p3-async, v0.29.0]
     links:
       - type: derives-from
         target: SYS-5
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/94"
-        kind: github
-        last-checked: 2026-06-24
-      - uri: "https://github.com/pulseengine/meld/issues/141"
-        kind: github
-        last-checked: 2026-06-24
     fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/94"
+        kind: github
+        last-checked: 2026-06-24
       implementation:
         - meld-core/src/p3_bridge.rs
         - meld-core/src/p3_stream.rs
@@ -1031,6 +1027,7 @@ artifacts:
       the test oracle (ls_r_11_* 3/3 via the LS gate +
       deep_linear_chain_does_not_overflow_stack pinning LS-R-13). A
       future Kani harness remains desirable, not blocking.
+      Also cites https://github.com/pulseengine/meld/issues/142.
     status: verified
     tags: [roadmap, p3-async, v0.12.0, v0.21.0]
     links:
@@ -1038,14 +1035,11 @@ artifacts:
         target: SYS-5
       - type: depends-on
         target: SR-33
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/94"
-        kind: github
-        last-checked: 2026-06-24
-      - uri: "https://github.com/pulseengine/meld/issues/142"
-        kind: github
-        last-checked: 2026-06-24
     fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/94"
+        kind: github
+        last-checked: 2026-06-24
       implementation:
         - meld-core/src/p3_stream.rs
         - meld-core/src/resolver.rs
@@ -1071,6 +1065,7 @@ artifacts:
       `.debug_str` / `.debug_abbrev` pass through with string-pool dedup /
       byte-equal merge. End-to-end verified by witness MC/DC integration:
       ≥ X% of `br_if` byte offsets in fused output resolve to source.
+      Also cites https://github.com/pulseengine/meld/issues/143.
     status: verified
     tags: [roadmap, dwarf, witness-mc-dc, v0.10.0]
     links:
@@ -1078,14 +1073,11 @@ artifacts:
         target: SYS-7
       - type: supersedes-default-of
         target: LS-CP-4
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/130"
-        kind: github
-        last-checked: 2026-06-24
-      - uri: "https://github.com/pulseengine/meld/issues/143"
-        kind: github
-        last-checked: 2026-06-24
     fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/130"
+        kind: github
+        last-checked: 2026-06-24
       implementation: meld-core/src/dwarf.rs
       verification-method: test+cross-repo
       verification-description: >
@@ -1131,6 +1123,7 @@ artifacts:
       meld emits ONE fused trampoline per call site with lowering,
       allocation (a call to the callee's own cabi_realloc) and lifting
       inline, so the honest class unit is the trampoline kind.
+      Also cites https://github.com/pulseengine/meld/issues/144.
     status: verified
     tags: [roadmap, dwarf, witness-mc-dc, v0.23.0, v0.24.0]
     links:
@@ -1138,14 +1131,11 @@ artifacts:
         target: SYS-7
       - type: depends-on
         target: SR-35
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/130"
-        kind: github
-        last-checked: 2026-06-24
-      - uri: "https://github.com/pulseengine/meld/issues/144"
-        kind: github
-        last-checked: 2026-06-24
     fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/130"
+        kind: github
+        last-checked: 2026-06-24
       implementation:
         - meld-core/src/dwarf.rs
         - meld-core/src/adapter/fact.rs
@@ -1206,12 +1196,12 @@ artifacts:
         target: LS-M-7
       - type: mitigates
         target: LS-M-11
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/172"
-        kind: github
-        last-checked: 2026-06-24
     release: v0.38.0
     fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/172"
+        kind: github
+        last-checked: 2026-06-24
       implementation:
         - meld-core/src/memory_probe.rs
         - meld-core/src/lib.rs
@@ -1253,6 +1243,7 @@ artifacts:
       abort the merge and fall back to synthetic-only emission —
       never a guessed offset. A source whose remap fails is dropped
       individually; the others proceed.
+      Also cites https://github.com/pulseengine/meld/issues/208.
     status: verified
     tags: [roadmap, dwarf, witness-mc-dc, v0.26.0]
     links:
@@ -1262,14 +1253,11 @@ artifacts:
         target: SR-35
       - type: mitigates
         target: LS-D-3
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/130"
-        kind: github
-        last-checked: 2026-06-24
-      - uri: "https://github.com/pulseengine/meld/issues/208"
-        kind: github
-        last-checked: 2026-06-24
     fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/130"
+        kind: github
+        last-checked: 2026-06-24
       implementation:
         - meld-core/src/dwarf.rs
       verification-method: test
@@ -1296,6 +1284,7 @@ artifacts:
       module still references it. Satisfied imports are dropped from
       the component's import surface with the surviving instance
       indices renumbered consistently at every consumer.
+      Also cites https://github.com/pulseengine/meld/issues/212.
     status: verified
     tags: [roadmap, composition, v0.28.0]
     links:
@@ -1303,14 +1292,11 @@ artifacts:
         target: SYS-8
       - type: mitigates
         target: LS-CP-6
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/94"
-        kind: github
-        last-checked: 2026-06-24
-      - uri: "https://github.com/pulseengine/meld/issues/212"
-        kind: github
-        last-checked: 2026-06-24
     fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/94"
+        kind: github
+        last-checked: 2026-06-24
       implementation:
         - meld-core/src/component_wrap.rs
       verification-method: test
@@ -1342,11 +1328,11 @@ artifacts:
     links:
       - type: derives-from
         target: SYS-3
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/218"
+    fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/218"
         kind: github
         last-checked: 2026-06-24
-    fields:
       implementation:
         - meld-core/src/abi_proofs.rs
       verification-method: proof
@@ -1401,11 +1387,11 @@ artifacts:
         target: SR-17
       - type: mitigates
         target: LS-F-27
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/272"
+    fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/272"
         kind: github
         last-checked: 2026-06-24
-    fields:
       implementation:
         - meld-core/src/adapter/fact.rs
       verification-method: test
@@ -1464,11 +1450,11 @@ artifacts:
         target: SYS-3
       - type: depends-on
         target: SR-12
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/304"
+    fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/304"
         kind: github
         last-checked: 2026-06-24
-    fields:
       implementation:
         - meld-core/src/adapter/fact.rs
         - meld-core/src/adapter/mod.rs
@@ -1507,11 +1493,11 @@ artifacts:
         target: SYS-5
       - type: depends-on
         target: SR-25
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/305"
+    fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/305"
         kind: github
         last-checked: 2026-06-24
-    fields:
       implementation:
         - meld-core/src/merger/mod.rs
       verification-method: test
@@ -1553,11 +1539,11 @@ artifacts:
     links:
       - type: derives-from
         target: SYS-11
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/303"
+    fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/303"
         kind: github
         last-checked: 2026-06-24
-    fields:
       implementation:
         - safety/requirements/traceability.yaml
         - safety/stpa/ucas.yaml
@@ -1582,20 +1568,18 @@ artifacts:
       (scry#63); meld is the producer, scry-provenance owns the format (DD-002).
       meld shall NOT compute value ranges / constant args / dead params — those
       are scry's abstract interpretation, fed by these premises (#313).
+      Also cites https://github.com/pulseengine/scry/issues/63.
     status: verified
     tags: [feature, provenance, specialization, v0.37.0]
     links:
       - type: derives-from
         target: SYS-4
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/313"
-        kind: github
-        last-checked: 2026-06-26
-      - uri: "https://github.com/pulseengine/scry/issues/63"
-        kind: github
-        last-checked: 2026-06-26
     release: v0.37.0
     fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/313"
+        kind: github
+        last-checked: 2026-06-26
       implementation:
         - meld-core/src/provenance.rs
       verification-method: test
@@ -1631,12 +1615,12 @@ artifacts:
         target: SYS-7
       - type: mitigates
         target: LS-D-1
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/331"
-        kind: github
-        last-checked: 2026-07-11
     release: v0.39.0
     fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/331"
+        kind: github
+        last-checked: 2026-07-11
       implementation:
         - meld-core/src/dwarf.rs
       verification-method: test
@@ -1673,12 +1657,12 @@ artifacts:
     links:
       - type: derives-from
         target: SYS-7
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/328"
-        kind: github
-        last-checked: 2026-07-11
     release: v0.39.0
     fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/328"
+        kind: github
+        last-checked: 2026-07-11
       implementation:
         - meld-core/src/merger/imports.rs
         - meld-core/src/lib.rs
@@ -1736,12 +1720,12 @@ artifacts:
         target: SYS-6
       - type: mitigates
         target: LS-M-11
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/326"
-        kind: github
-        last-checked: 2026-07-11
     release: v0.40.0
     fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/326"
+        kind: github
+        last-checked: 2026-07-11
       implementation:
         - meld-core/src/reloc.rs
         - meld-core/src/rewriter.rs
@@ -1804,12 +1788,12 @@ artifacts:
         target: SYS-2
       - type: derives-from
         target: SYS-8
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/334"
-        kind: github
-        last-checked: 2026-07-11
     release: v0.41.0
     fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/334"
+        kind: github
+        last-checked: 2026-07-11
       implementation:
         - meld-core/src/merger/mod.rs
         - meld-core/src/rewriter.rs
@@ -1859,12 +1843,12 @@ artifacts:
         target: SYS-8
       - type: mitigates
         target: LS-D-3
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/298"
-        kind: github
-        last-checked: 2026-07-11
     release: v0.41.0
     fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/298"
+        kind: github
+        last-checked: 2026-07-11
       implementation:
         - meld-core/src/lib.rs
         - meld-core/src/merger/mod.rs
@@ -1906,12 +1890,12 @@ artifacts:
         target: SYS-1
       - type: mitigates
         target: LS-A-11
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/338"
-        kind: github
-        last-checked: 2026-07-14
     release: v0.41.0
     fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/338"
+        kind: github
+        last-checked: 2026-07-14
       implementation:
         - meld-core/src/segments.rs
         - meld-core/src/merger/index_maps.rs
@@ -1946,20 +1930,18 @@ artifacts:
       fusing the same component must obtain the same sha for a re-verifiable,
       sigil-signable attestation (jess/Pixhawk first-flash image set). Off the
       `--reproducible` path the human-friendly name is retained.
+      Also cites https://github.com/pulseengine/meld/issues/341.
     status: verified
     tags: [attestation, reproducibility, supply-chain, v0.41.1]
     links:
       - type: derives-from
         target: SYS-10
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/325"
-        kind: github
-        last-checked: 2026-07-15
-      - uri: "https://github.com/pulseengine/meld/issues/341"
-        kind: github
-        last-checked: 2026-07-15
     release: v0.41.1
     fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/325"
+        kind: github
+        last-checked: 2026-07-15
       implementation:
         - meld-core/src/attestation.rs
         - meld-core/src/provenance.rs
@@ -1998,6 +1980,7 @@ artifacts:
       code + reloc offsets alone — needs symbol-resolved value confirmation).
       Drift-tolerant CORRECT rebasing that closes the adjacent case and lets such
       inputs fuse is the tracked tier-2 follow-up.
+      Also cites https://github.com/pulseengine/wasm-tools/issues/3.
     status: verified
     tags: [reloc, rebasing, shared-memory, miscompile, correctness, v0.41.2]
     links:
@@ -2005,15 +1988,12 @@ artifacts:
         target: SYS-1
       - type: mitigates
         target: LS-D-1
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/351"
-        kind: github
-        last-checked: 2026-07-16
-      - uri: "https://github.com/pulseengine/wasm-tools/issues/3"
-        kind: github
-        last-checked: 2026-07-16
     release: v0.41.2
     fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/351"
+        kind: github
+        last-checked: 2026-07-16
       implementation:
         - meld-core/src/reloc.rs
         - meld-core/src/merger/mod.rs
@@ -2059,12 +2039,12 @@ artifacts:
     links:
       - type: derives-from
         target: SYS-1
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/355"
-        kind: github
-        last-checked: 2026-07-16
     release: v0.41.3
     fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/355"
+        kind: github
+        last-checked: 2026-07-16
       implementation:
         - meld-core/src/parser.rs
         - meld-core/src/component_wrap.rs
@@ -2119,11 +2099,11 @@ artifacts:
         target: SR-31
       - type: mitigates
         target: LS-M-5
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/pull/362"
+    fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/pull/362"
         kind: github
         last-checked: 2026-07-21
-    fields:
       implementation:
         - meld-core/src/core_instance_topology.rs
         - meld-core/src/lib.rs
@@ -2190,11 +2170,11 @@ artifacts:
         target: LS-M-12
       - type: refines
         target: SR-37
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/370"
+    fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/370"
         kind: github
         last-checked: 2026-08-12
-    fields:
       implementation:
         - meld-core/src/segments.rs
         - meld-core/src/lib.rs
@@ -2267,11 +2247,11 @@ artifacts:
         target: SYS-2
       - type: refines
         target: SR-37
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/370"
+    fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/370"
         kind: github
         last-checked: 2026-08-12
-    fields:
       implementation:
         - meld-core/src/merger/memory.rs
         - meld-core/src/lib.rs
@@ -2326,11 +2306,11 @@ artifacts:
         target: SYS-3
       - type: refines
         target: SR-12
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/371"
+    fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/371"
         kind: github
         last-checked: 2026-08-12
-    fields:
       implementation:
         - meld-core/src/adapter/fact.rs
       verification-method: test
@@ -2394,11 +2374,11 @@ artifacts:
         target: LS-M-11
       - type: refines
         target: SR-48
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/339"
+    fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/339"
         kind: github
         last-checked: 2026-08-12
-    fields:
       implementation:
         - meld-core/src/merger/index_maps.rs
         - meld-core/src/address_strategy.rs
@@ -2449,11 +2429,11 @@ artifacts:
         target: SYS-1
       - type: refines
         target: SR-51
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/344"
+    fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/344"
         kind: github
         last-checked: 2026-08-12
-    fields:
       implementation:
         - meld-core/src/segments.rs
       verification-method: test
@@ -2489,11 +2469,11 @@ artifacts:
     links:
       - type: derives-from
         target: SYS-11
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/302"
+    fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/302"
         kind: github
         last-checked: 2026-08-12
-    fields:
       implementation:
         - .github/workflows/scry-gate.yml
       verification-method: automated-test
@@ -2524,11 +2504,11 @@ artifacts:
     links:
       - type: derives-from
         target: SYS-11
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/302"
+    fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/302"
         kind: github
         last-checked: 2026-08-12
-    fields:
       implementation:
         - .github/workflows/witness-gate.yml
       verification-method: automated-test
@@ -2570,11 +2550,11 @@ artifacts:
         target: LS-R-17
       - type: refines
         target: SR-50
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/301"
+    fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/301"
         kind: github
         last-checked: 2026-08-12
-    fields:
       implementation:
         - meld-core/src/resolver.rs
       verification-method: test
@@ -2616,11 +2596,11 @@ artifacts:
     links:
       - type: derives-from
         target: SYS-11
-    cited-source:
-      - uri: "https://github.com/pulseengine/varve"
+    fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/varve"
         kind: github
         last-checked: 2026-08-13
-    fields:
       implementation:
         - meld-cli/src/docs.rs
         - meld-cli/src/main.rs
@@ -2679,11 +2659,11 @@ artifacts:
         target: LS-M-12
       - type: refines
         target: SR-57
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/370"
+    fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/370"
         kind: github
         last-checked: 2026-08-13
-    fields:
       implementation:
         - meld-core/src/merger/memory.rs
       verification-method: test
@@ -2758,11 +2738,11 @@ artifacts:
         target: SR-65
       - type: refines
         target: SR-57
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/380"
+    fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/380"
         kind: github
         last-checked: 2026-08-14
-    fields:
       implementation:
         - meld-core/src/merger/memory.rs
         - meld-core/src/mcu_dissolve.rs
@@ -2841,11 +2821,11 @@ artifacts:
         target: LS-M-12
       - type: refines
         target: SR-66
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/382"
+    fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/382"
         kind: github
         last-checked: 2026-08-14
-    fields:
       implementation:
         - meld-core/src/merger/memory.rs
       verification-method: test
@@ -2918,11 +2898,11 @@ artifacts:
         target: SYS-6
       - type: refines
         target: SR-57
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/386"
+    fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/386"
         kind: github
         last-checked: 2026-08-19
-    fields:
       implementation:
         - meld-core/src/lib.rs
       verification-method: test
@@ -2993,11 +2973,11 @@ artifacts:
         target: SYS-6
       - type: refines
         target: SR-28
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/386"
+    fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/386"
         kind: github
         last-checked: 2026-08-19
-    fields:
       implementation:
         - meld-core/src/lib.rs
         - meld-core/src/attestation.rs
@@ -3066,11 +3046,11 @@ artifacts:
         target: SR-69
       - type: refines
         target: SR-57
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/386"
+    fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/386"
         kind: github
         last-checked: 2026-08-19
-    fields:
       implementation:
         - meld-core/src/merger/memory.rs
         - meld-core/src/lib.rs
@@ -3131,11 +3111,11 @@ artifacts:
         target: SYS-6
       - type: refines
         target: SR-69
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/390"
+    fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/390"
         kind: github
         last-checked: 2026-09-02
-    fields:
       implementation:
         - meld-core/src/adapter/fact.rs
         - meld-core/src/adapter/call_lowering.rs
@@ -3193,11 +3173,11 @@ artifacts:
         target: SYS-6
       - type: refines
         target: SR-71
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/393"
+    fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/393"
         kind: github
         last-checked: 2026-09-05
-    fields:
       implementation:
         - meld-core/src/parser.rs
         - meld-core/src/resolver.rs
@@ -3254,11 +3234,11 @@ artifacts:
         target: SR-71
       - type: refines
         target: SR-72
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/390"
+    fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/390"
         kind: github
         last-checked: 2026-09-05
-    fields:
       implementation:
         - meld-cli/src/main.rs
       verification-method: test
@@ -3303,11 +3283,11 @@ artifacts:
         target: SYS-6
       - type: refines
         target: SR-69
-    cited-source:
-      - uri: "https://github.com/pulseengine/meld/issues/401"
+    fields:
+      cited-source:
+        uri: "https://github.com/pulseengine/meld/issues/401"
         kind: github
         last-checked: 2026-09-09
-    fields:
       implementation:
         - meld-core/src/lib.rs
       verification-method: test

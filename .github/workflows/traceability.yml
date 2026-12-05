@@ -44,6 +44,7 @@ name: Traceability
 on:
   pull_request:
     branches: [main]
+  merge_group:
   workflow_dispatch:
 
 concurrency:
@@ -82,7 +83,7 @@ jobs:
           # exist (#432).
           test -n "$bin" || { echo "::error::no rivet binary in the tarball"; exit 1; }
           "$bin" --version
-          echo "$(dirname "$bin")" >> "$GITHUB_PATH"
+          dirname "$bin" >> "$GITHUB_PATH"
 
       - name: No new traceability diagnostics
         run: |
@@ -126,4 +127,53 @@ jobs:
             0) echo "::notice::this change adds no new traceability diagnostics" ;;
             1) echo "::error::this change ADDS traceability diagnostics (listed above). Link the artifacts it mentions, or remove the mention. The pre-existing backlog is deliberately not counted — only what this change adds." ; exit 1 ;;
             *) echo "::error::rivet validate exited $rc — it did not run to a verdict, so coverage is UNKNOWN, which is a failure and not a pass" ; exit "$rc" ;;
+          esac
+
+  # The tree validates with 0 errors since the cited-source fields became the
+  # schema's mapping under `fields:` (43 errors before, under rivet 0.40.0,
+  # 0.42.2 and 0.43.3 alike). This job keeps it there: plain `rivet validate`
+  # at its default `--fail-on error`. Warnings (the reviewed-by backlog and
+  # others) do not fail it; the job above ratchets those per PR. Proved red on
+  # main before the fix (exit 1, 43 errors) and green after (exit 0). It runs
+  # on merge_group too, so it can be made a required context.
+  validate-errors:
+    name: Rivet validate (no errors)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RIVET_VERSION: "0.43.3"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Install rivet (checksum verified)
+        run: |
+          set -euo pipefail
+          dest="$RUNNER_TEMP/rivet"
+          mkdir -p "$dest"
+          cd "$dest"
+          base="https://github.com/pulseengine/rivet/releases/download/v${RIVET_VERSION}"
+          tarball="rivet-v${RIVET_VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          curl -fsSLO "$base/$tarball"
+          curl -fsSLO "$base/SHA256SUMS.txt"
+          grep -F "  ./$tarball" SHA256SUMS.txt | sed "s|  \./|  |" | sha256sum -c -
+          tar -xzf "$tarball"
+          bin=$(find "$dest" -type f -name rivet -perm -u+x | head -1)
+          test -n "$bin" || { echo "::error::no rivet binary in the tarball"; exit 1; }
+          "$bin" --version
+          dirname "$bin" >> "$GITHUB_PATH"
+
+      - name: rivet validate
+        run: |
+          set -uo pipefail
+          rc=0
+          out=$(rivet validate 2>&1) || rc=$?
+          printf '%s\n' "$out" | grep -E '^\s*ERROR|^Result' || true
+          if ! printf '%s' "$out" | grep -q '^Result:'; then
+            echo "::error::rivet validate exited $rc without a Result line; no verdict, so this is a failure"
+            exit 1
+          fi
+          case "$rc" in
+            0) echo "::notice::rivet validate: 0 errors" ;;
+            1) echo "::error::rivet validate reports errors (listed above)"; exit 1 ;;
+            *) echo "::error::rivet validate exited $rc"; exit "$rc" ;;
           esac
