@@ -9780,17 +9780,19 @@ impl FactStyleGenerator {
 
             // Allocate inner data in dst memory: new_ptr = realloc(0, 0, align, <byte count>)
             emit_overflow_guard(func, inner_len, byte_mult);
-            emit_checked_realloc(
-                func,
-                realloc_func,
-                new_ptr,
+            // #514: a nested non-string list (the `list<u32>` of a
+            // `list<list<u32>>`) asks for its element's Canonical ABI
+            // alignment, as the top-level copy does. It asked for 1.
+            let inner_align = inner_layout.list_element_align().unwrap_or(
                 if inner_is_compact_utf16 || inner_utf16_string {
                     2
                 } else {
                     1
                 },
-                |b| emit_copy_byte_count(b, inner_len, byte_mult, inner_is_compact_utf16),
             );
+            emit_checked_realloc(func, realloc_func, new_ptr, inner_align, |b| {
+                emit_copy_byte_count(b, inner_len, byte_mult, inner_is_compact_utf16)
+            });
 
             // Copy data from src memory to dst memory
             // memory.copy dst_mem src_mem (new_ptr, inner_ptr, <byte count>)

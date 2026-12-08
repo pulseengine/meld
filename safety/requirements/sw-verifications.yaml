@@ -2473,3 +2473,16 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-12-08T20:30:00Z
+  - id: SWV-180
+    type: sw-verification
+    title: "Verification of SR-170: nested list copies ask realloc for the element alignment"
+    status: implemented
+    release: v0.77.0
+    description: "meld-core/tests/realloc_element_align_514.rs nested_list_copy_asks_realloc_for_the_element_alignment runs tests/fixtures/abi_diff/issue514-list-list-u32-realloc-align.wat unfused (wasmtime) and fused under multi and shared memory. The callee realloc folds every requested alignment into a hash that the call returns with the sum of the copied elements; the test requires the unfused value (3972015: alignments 4, 4, 4, sum 15) from all three. The fixture is also two rows of the differential ledger outcomes.tsv (match). Mutant: ignoring the inner layout's element alignment gives 3876015 (4, 1, 1) and fails the test."
+    links:
+      - type: verifies
+        target: SR-170
+    provenance:
+      created-by: ai-assisted
+      model: claude-fable-5-2
+      timestamp: 2026-12-08T12:00:00Z

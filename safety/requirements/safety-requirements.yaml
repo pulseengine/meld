@@ -4714,3 +4714,23 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-12-08T20:30:00Z
+  - id: SR-170
+    type: sw-req
+    title: "A nested list copy asks realloc for the alignment of the list's element"
+    status: implemented
+    release: v0.77.0
+    description: "When a cross-component adapter copies a list nested inside another list's elements (the list<u32> buffers of a list<list<u32>>), it shall call the destination's realloc with the Canonical ABI alignment of that inner list's element, as store_list does, and not with 1. Top-level and conditional list copies have asked for the element alignment since SR-136; the per-element inner copy (emit_inner_pointer_fixup) still asked for 1 for every non-string buffer. Measured on main c472fb2 (#514): for a list<list<u32>> with two inner lists the callee realloc saw alignments 4, 1, 1 under multi and shared memory, where the unfused component asks for 4, 4, 4. A string keeps the alignment of its encoding. Only the param direction of a list<list<u32>> has a fixture; the result direction and the inner list of a conditional payload go through the same emitter."
+    links:
+      - type: derives-from
+        target: SYS-4
+    fields:
+      verification-criteria: >
+        Fails if the callee realloc of the
+        issue514-list-list-u32-realloc-align fixture, which records every
+        alignment it is asked for, sees a different sequence fused (multi
+        or shared memory) than unfused under wasmtime (4, 4, 4), or if the
+        copied elements differ.
+    provenance:
+      created-by: ai-assisted
+      model: claude-fable-5-2
+      timestamp: 2026-12-08T12:00:00Z

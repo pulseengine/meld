@@ -1,5 +1,7 @@
 # Canonical ABI differential outcomes (tests/abi_differential.rs).
 # fixture	strategy	outcome	reason	note. reason is - unless refused (SR-135). Regenerate with MELD_BLESS=1.
+issue514-list-list-u32-realloc-align	multi	match	-	#514: nested list<u32> buffers ask realloc for alignment 4
+issue514-list-list-u32-realloc-align	shared	match	-	#514: nested list<u32> buffers ask realloc for alignment 4
 issue586-enum257-bad-discriminant	multi	match-trap	-	#586: case index checked
 issue586-enum257-bad-discriminant	shared	match-trap	-	#586: case index checked
 issue586-enum257-valid-control	multi	match	-
