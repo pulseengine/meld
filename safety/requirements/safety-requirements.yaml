@@ -4734,3 +4734,24 @@ artifacts:
       created-by: ai-assisted
       model: claude-fable-5-2
       timestamp: 2026-12-08T12:00:00Z
+  - id: SR-171
+    type: sw-req
+    title: "A pointer, length or discriminant in an i64-joined variant payload slot is read wrapped to i32"
+    status: implemented
+    release: v0.77.0
+    description: "A variant whose cases flatten to different core types has payload slots of the joined type: variant { a(u64), b(list<string>) } flattens to (i32, i64, i32), so the list pointer of case b travels in an i64 slot. When the adapter copies such a payload across memories it shall read the pointer, the length and any enclosing discriminant from an i64 slot with i32.wrap_i64, as lift_flat_variant does, write the callee-side pointer back zero-extended, as lower_flat_variant does, and leave the slot untouched when another case is active. Measured on main c472fb2 (#517): the copy read the i64 locals as i32, the fused module failed validation (type mismatch: expected i32, found i64) and fuse refused it as a meld defect (the issue, filed before the library validated its output, reports it written at exit 0). Covered: flat params on the memory-copy and the return-area (retptr) adapters, which now share one emitter. Not covered: a resource handle in an i64-joined slot, and the async adapters."
+    links:
+      - type: derives-from
+        target: SYS-4
+    fields:
+      verification-criteria: >
+        Fails if any issue517 fixture (list<string> payload, the same
+        behind a string argument, the same with a tuple result through
+        the return area, option<string> payload whose discriminant is the
+        i64 slot) gives a fused result, under multi or shared memory,
+        that differs from the unfused wasmtime run, including the u64
+        case passed through unchanged.
+    provenance:
+      created-by: ai-assisted
+      model: claude-fable-5-2
+      timestamp: 2026-12-08T13:00:00Z

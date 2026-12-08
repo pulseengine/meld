@@ -2,6 +2,14 @@
 # fixture	strategy	outcome	reason	note. reason is - unless refused (SR-135). Regenerate with MELD_BLESS=1.
 issue514-list-list-u32-realloc-align	multi	match	-	#514: nested list<u32> buffers ask realloc for alignment 4
 issue514-list-list-u32-realloc-align	shared	match	-	#514: nested list<u32> buffers ask realloc for alignment 4
+issue517-string-then-variant-i64-join	multi	match	-	#517: an i64-joined variant payload slot is read wrapped to i32
+issue517-string-then-variant-i64-join	shared	match	-	#517: an i64-joined variant payload slot is read wrapped to i32
+issue517-variant-i64-join-list-string	multi	match	-	#517: an i64-joined variant payload slot is read wrapped to i32
+issue517-variant-i64-join-list-string	shared	match	-	#517: an i64-joined variant payload slot is read wrapped to i32
+issue517-variant-i64-join-option-string	multi	match	-	#517: an i64-joined variant payload slot is read wrapped to i32
+issue517-variant-i64-join-option-string	shared	match	-	#517: an i64-joined variant payload slot is read wrapped to i32
+issue517-variant-i64-join-retptr	multi	match	-	#517: an i64-joined variant payload slot is read wrapped to i32
+issue517-variant-i64-join-retptr	shared	match	-	#517: an i64-joined variant payload slot is read wrapped to i32
 issue586-enum257-bad-discriminant	multi	match-trap	-	#586: case index checked
 issue586-enum257-bad-discriminant	shared	match-trap	-	#586: case index checked
 issue586-enum257-valid-control	multi	match	-

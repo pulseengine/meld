@@ -3975,6 +3975,30 @@ fn build_nested_list_param_test_module(
     module.finish()
 }
 
+/// #517: push flat local `local` as an i32. A discriminant, pointer or length
+/// inside a variant payload shares its flat slot with the other cases, and the
+/// Canonical ABI's join makes the slot i64 when another case puts an i64 or
+/// f64 there. `lift_flat_variant` reads such a slot with `i32.wrap_i64`.
+/// `local_types` are the types of the function's first locals (its params); a
+/// local past their end is an i32 scratch local.
+pub(crate) fn emit_flat_i32_get(
+    body: &mut Function,
+    local: u32,
+    local_types: &[wasm_encoder::ValType],
+) {
+    body.instruction(&Instruction::LocalGet(local));
+    if flat_local_is_i64(local, local_types) {
+        body.instruction(&Instruction::I32WrapI64);
+    }
+}
+
+fn flat_local_is_i64(local: u32, local_types: &[wasm_encoder::ValType]) -> bool {
+    matches!(
+        local_types.get(local as usize),
+        Some(wasm_encoder::ValType::I64)
+    )
+}
+
 /// Emit a chain of `(disc == value)` checks for a [`ConditionalPointerPair`]'s
 /// guards on the **flat-local** path — every guard in `cond.outer_guards`
 /// followed by the pair's innermost discriminant. All checks are ANDed; the
@@ -3987,14 +4011,18 @@ fn build_nested_list_param_test_module(
 /// slot happens to read as the inner value — *even in arms where the payload
 /// type is something else entirely* — yielding an arbitrary cross-memory copy
 /// with attacker-controlled `(ptr, len)` (LS-P-10).
+///
+/// `local_types` are the types of the function's first locals (its params);
+/// see [`emit_flat_i32_get`]. Pass `&[]` when every slot is known to be i32.
 pub(crate) fn emit_conditional_guard_chain_flat(
     body: &mut Function,
     cond: &crate::resolver::ConditionalPointerPair,
     flat_base: u32,
+    local_types: &[wasm_encoder::ValType],
 ) {
     let mut emitted_any = false;
     for guard in &cond.outer_guards {
-        body.instruction(&Instruction::LocalGet(flat_base + guard.position));
+        emit_flat_i32_get(body, flat_base + guard.position, local_types);
         body.instruction(&Instruction::I32Const(guard.value as i32));
         body.instruction(&Instruction::I32Eq);
         if emitted_any {
@@ -4003,9 +4031,7 @@ pub(crate) fn emit_conditional_guard_chain_flat(
         emitted_any = true;
     }
     // Innermost (current-level) guard.
-    body.instruction(&Instruction::LocalGet(
-        flat_base + cond.discriminant_position,
-    ));
+    emit_flat_i32_get(body, flat_base + cond.discriminant_position, local_types);
     body.instruction(&Instruction::I32Const(cond.discriminant_value as i32));
     body.instruction(&Instruction::I32Eq);
     if emitted_any {
@@ -7740,8 +7766,13 @@ impl FactStyleGenerator {
             0
         };
         let cond_param_scratch_base = param_count as u32 + copy_scratch_count;
+        // #517: two more, last in the block, shadow the (ptr, len) of a pair
+        // whose flat slots are i64 (a variant payload joined with a u64).
+        let cond_param_shadow_base = cond_param_scratch_base + 1 + 4 * cond_param_fixup_depth;
+        let flat_local_types: Vec<wasm_encoder::ValType> =
+            callee_type.map(|t| t.params.clone()).unwrap_or_default();
         let copy_scratch_count = if needs_conditional_copy {
-            copy_scratch_count + 1 + 4 * cond_param_fixup_depth
+            copy_scratch_count + 1 + 4 * cond_param_fixup_depth + 2
         } else {
             copy_scratch_count
         };
@@ -8003,6 +8034,9 @@ impl FactStyleGenerator {
                     options,
                     callee_realloc,
                     cond_param_scratch_base,
+                    cond_param_scratch_base + 1,
+                    cond_param_shadow_base,
+                    &flat_local_types,
                 );
             }
 
@@ -8028,6 +8062,9 @@ impl FactStyleGenerator {
                 options,
                 callee_realloc,
                 cond_param_scratch_base,
+                cond_param_scratch_base + 1,
+                cond_param_shadow_base,
+                &flat_local_types,
             );
 
             // Pass all args through (with modified ptr values)
@@ -8172,7 +8209,7 @@ impl FactStyleGenerator {
 
                     // if (all guards in chain hold) { allocate in caller,
                     // copy, replace ptr } — outer-guard ANDing per LS-P-10.
-                    emit_conditional_guard_chain_flat(&mut func, cond, result_save_base);
+                    emit_conditional_guard_chain_flat(&mut func, cond, result_save_base, &[]);
                     func.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
 
                     // Allocate in caller memory
@@ -8629,7 +8666,7 @@ impl FactStyleGenerator {
     fn generate_retptr_adapter(
         &self,
         site: &AdapterSite,
-        _merged: &MergedModule,
+        merged: &MergedModule,
         options: &AdapterOptions,
         target_func: u32,
         caller_type_idx: u32,
@@ -8769,6 +8806,12 @@ impl FactStyleGenerator {
         let params_area_scratch_base = caller_param_count as u32 + scratch_count;
         if uses_params_area {
             scratch_count += Self::params_area_copy_scratch_count(site);
+        }
+        // #517: last, so no index above shifts: the (ptr, len) shadow of a
+        // conditional param pair whose flat slots are i64.
+        let cond_shadow_base = caller_param_count as u32 + scratch_count;
+        if has_cond_param_pairs {
+            scratch_count += 2;
         }
 
         let local_decls = vec![(scratch_count, wasm_encoder::ValType::I32)];
@@ -8963,75 +9006,25 @@ impl FactStyleGenerator {
             .callee_realloc
             .filter(|_| has_cond_param_pairs && !uses_params_area)
         {
-            for cond in &site.requirements.conditional_pointer_pairs {
-                let ptr_local = cond.ptr_position;
-                let len_local = cond.ptr_position + 1;
-                let byte_mult = cond
-                    .copy_layout
-                    .unit_bytes(options.caller_string_encoding == StringEncoding::Utf16);
-                // Param-side (caller → callee) tagged latin1+utf16 string.
-                let is_compact_utf16 =
-                    options.caller_string_encoding == StringEncoding::Latin1 && byte_mult == 1;
-                let realloc_align = if is_compact_utf16
-                    || (options.caller_string_encoding == StringEncoding::Utf16 && byte_mult == 2)
-                {
-                    2
-                } else {
-                    1
-                };
-                // A non-string list asks for its element alignment (Canonical ABI).
-                let realloc_align = cond
-                    .copy_layout
-                    .list_element_align()
-                    .unwrap_or(realloc_align);
-
-                // Outer-guard AND-chain (LS-P-10) before firing the copy.
-                emit_conditional_guard_chain_flat(&mut func, cond, 0);
-                func.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
-
-                // Allocate in callee memory
-                emit_overflow_guard(&mut func, len_local, byte_mult);
-                emit_checked_realloc(
-                    &mut func,
-                    callee_realloc,
-                    cond_dest_ptr_local,
-                    realloc_align,
-                    |b| {
-                        emit_copy_byte_count(b, len_local, byte_mult, is_compact_utf16);
-                    },
-                );
-
-                // Copy from caller to callee memory
-                func.instruction(&Instruction::LocalGet(cond_dest_ptr_local));
-                func.instruction(&Instruction::LocalGet(ptr_local));
-                emit_copy_byte_count(&mut func, len_local, byte_mult, is_compact_utf16);
-                func.instruction(&Instruction::MemoryCopy {
-                    src_mem: options.caller_memory,
-                    dst_mem: options.callee_memory,
-                });
-
-                // #512: deep-copy the buffer's inner (ptr, len) pairs, e.g.
-                // the strings of an `option<list<string>>` param.
-                Self::emit_conditional_inner_fixup(
-                    &mut func,
-                    cond,
-                    ptr_local,           // src_base (caller's original)
-                    cond_dest_ptr_local, // dst_base (callee's copy)
-                    len_local,           // count
-                    options.caller_memory,
-                    options.callee_memory,
-                    callee_realloc,
-                    fixup_locals_base,
-                    // Param-side: governed by the caller's string encoding.
-                    options.caller_string_encoding,
-                );
-
-                // Replace ptr with callee's copy
-                func.instruction(&Instruction::LocalGet(cond_dest_ptr_local));
-                func.instruction(&Instruction::LocalSet(ptr_local));
-
-                func.instruction(&Instruction::End);
-            }
+            // The same emitter as the flat memory-copy adapter (it emitted the
+            // same instructions here, in a copy of the loop): guard chain
+            // (LS-P-10), realloc, copy, #512 inner fixup, pointer replaced.
+            // #517: it reads an i64-joined payload slot wrapped to i32.
+            let caller_param_types: Vec<wasm_encoder::ValType> = merged
+                .types
+                .get(caller_type_idx as usize)
+                .map(|t| t.params.clone())
+                .unwrap_or_default();
+            Self::emit_flat_conditional_param_copies(
+                &mut func,
+                site,
+                options,
+                callee_realloc,
+                cond_dest_ptr_local,
+                fixup_locals_base,
+                cond_shadow_base,
+                &caller_param_types,
+            );
         }
 
         // Push callee params (after all pointer remapping)
@@ -9482,25 +9475,45 @@ impl FactStyleGenerator {
         }
     }
 
-    /// Memory-copy adapter: copy every conditional (option/result/variant
-    /// payload) pointer pair among the FLAT params into callee memory,
-    /// replacing each param's pointer local in place when its guard chain
-    /// holds.
+    /// Memory-copy and return-area adapters: copy every conditional
+    /// (option/result/variant payload) pointer pair among the FLAT params
+    /// into callee memory, replacing each param's pointer local in place when
+    /// its guard chain holds.
     ///
-    /// `scratch_base` is a block of `1 + 4 * max_cond_fixup_depth` i32 locals
-    /// reserved for this copy alone: `+0` is the destination pointer, `+1..`
-    /// the inner-fixup levels (#512).
+    /// The scratch locals are i32 and reserved for this copy alone: one
+    /// destination pointer, `4 * max_cond_fixup_depth` for the inner-fixup
+    /// levels (#512), and two that shadow a pair in i64 slots (#517).
+    #[allow(clippy::too_many_arguments)]
     fn emit_flat_conditional_param_copies(
         func: &mut Function,
         site: &AdapterSite,
         options: &AdapterOptions,
         callee_realloc: u32,
-        scratch_base: u32,
+        // i32 scratch: the callee-side buffer pointer.
+        dest_ptr_local: u32,
+        // i32 scratch: 4 locals per nesting level of inner (ptr, len) fixup.
+        fixup_base: u32,
+        // #517: two adjacent i32 scratch locals, the (ptr, len) of a pair
+        // whose own flat slots are i64.
+        shadow_base: u32,
+        // Types of the adapter's params (the flat slots).
+        local_types: &[wasm_encoder::ValType],
     ) {
-        let dest_ptr_local = scratch_base;
         for cond in &site.requirements.conditional_pointer_pairs {
-            let ptr_local = cond.ptr_position;
-            let len_local = cond.ptr_position + 1;
+            // #517: a variant payload slot joined with an i64/f64 of another
+            // case is i64. The copy below is written for i32 locals, so such
+            // a pair is read into the shadow locals with `i32.wrap_i64` (as
+            // `lift_flat_variant` does), inside the guard, and the new pointer
+            // is written back zero-extended (as `lower_flat_variant` does).
+            let slot_ptr = cond.ptr_position;
+            let slot_len = cond.ptr_position + 1;
+            let ptr_is_i64 = flat_local_is_i64(slot_ptr, local_types);
+            let shadowed = ptr_is_i64 || flat_local_is_i64(slot_len, local_types);
+            let (ptr_local, len_local) = if shadowed {
+                (shadow_base, shadow_base + 1)
+            } else {
+                (slot_ptr, slot_len)
+            };
             let byte_mult = cond
                 .copy_layout
                 .unit_bytes(options.caller_string_encoding == StringEncoding::Utf16);
@@ -9525,8 +9538,15 @@ impl FactStyleGenerator {
             // — outer-guard ANDing matters for nested option/result/variant
             // payloads where reading only the inner disc byte could be
             // sampling unrelated payload bytes in another arm (LS-P-10).
-            emit_conditional_guard_chain_flat(func, cond, 0);
+            emit_conditional_guard_chain_flat(func, cond, 0, local_types);
             func.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
+
+            if shadowed {
+                emit_flat_i32_get(func, slot_ptr, local_types);
+                func.instruction(&Instruction::LocalSet(ptr_local));
+                emit_flat_i32_get(func, slot_len, local_types);
+                func.instruction(&Instruction::LocalSet(len_local));
+            }
 
             // Allocate: new_ptr = cabi_realloc(0, 0, align, <byte count>)
             emit_overflow_guard(func, len_local, byte_mult);
@@ -9553,13 +9573,16 @@ impl FactStyleGenerator {
                 options.caller_memory,
                 options.callee_memory,
                 callee_realloc,
-                scratch_base + 1,
+                fixup_base,
                 options.caller_string_encoding,
             );
 
             // Replace the original ptr with the new ptr in callee memory
             func.instruction(&Instruction::LocalGet(dest_ptr_local));
-            func.instruction(&Instruction::LocalSet(ptr_local));
+            if ptr_is_i64 {
+                func.instruction(&Instruction::I64ExtendI32U);
+            }
+            func.instruction(&Instruction::LocalSet(slot_ptr));
 
             func.instruction(&Instruction::End); // end if
         }

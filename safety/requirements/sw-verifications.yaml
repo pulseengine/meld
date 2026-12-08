@@ -2486,3 +2486,16 @@ artifacts:
       created-by: ai-assisted
       model: claude-fable-5-2
       timestamp: 2026-12-08T12:00:00Z
+  - id: SWV-181
+    type: sw-verification
+    title: "Verification of SR-171: i64-joined variant payload slots are read wrapped to i32"
+    status: implemented
+    release: v0.77.0
+    description: "meld-core/tests/variant_i64_join_517.rs runs four fixtures from tests/fixtures/abi_diff unfused (wasmtime) and fused under multi and shared memory and requires one fixed answer from all three runs: issue517-variant-i64-join-list-string (205543), issue517-string-then-variant-i64-join (30205768), issue517-variant-i64-join-retptr (205557) and issue517-variant-i64-join-option-string (2222). Each fixture also calls the u64 case with a value above 32 bits, which must arrive whole; in the option fixture its low half reads as the option's `some`, so a copy guarded by that slot alone would fire. The fixtures are eight rows of the differential ledger outcomes.tsv (match). Mutant: treating every flat slot as i32 fails all four tests with the validation error the issue reports."
+    links:
+      - type: verifies
+        target: SR-171
+    provenance:
+      created-by: ai-assisted
+      model: claude-fable-5-2
+      timestamp: 2026-12-08T13:00:00Z
