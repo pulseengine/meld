@@ -4755,3 +4755,25 @@ artifacts:
       created-by: ai-assisted
       model: claude-fable-5-2
       timestamp: 2026-12-08T13:00:00Z
+  - id: SR-172
+    type: sw-req
+    title: "A call that spills its params to a params area and needs a string transcoded is refused, whatever its result"
+    status: implemented
+    release: v0.77.0
+    description: "A call with more than 16 flat params passes them in a params area in memory. When a string in that area must be converted between the two components' string encodings, meld has no emitter that copies the area and transcodes inside it, so fuse shall refuse the call with an error naming #602, for every result shape. SR-128 refused the flat-result case. A string or list result routed the call to the return-area transcoding adapter instead, where the caller's (params_ptr, retptr) passed the one-extra-parameter check and the string copy step took those two locals for a string's (ptr, len). Measured on main c472fb2: three differential fixtures (string + 15 u32 params, string result; utf16 to utf8, latin1+utf16 to utf8, utf8 to latin1+utf16) fused under multi memory and trapped where the unfused component returns; three more with an invalid string trapped as unfused does, through the same adapter. Transcoding inside a params area is not implemented; #602 stays open for it."
+    links:
+      - type: derives-from
+        target: SYS-4
+    fields:
+      verification-criteria: >
+        Fails if a params-area fixture that needs a string transcoded
+        (r1-string_utf16-utf8_03, r1-string_latin1utf16-utf8_05,
+        r1-string_utf8-latin1utf16_07, issue602-params-ptr-utf16-utf8,
+        issue602-params-ptr-utf8-utf16) gives a fused outcome, under
+        multi or shared memory, that is neither the unfused answer nor a
+        refusal naming #602, or if the same-encoding control stops
+        matching.
+    provenance:
+      created-by: ai-assisted
+      model: claude-fable-5-2
+      timestamp: 2026-12-08T14:00:00Z

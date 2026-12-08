@@ -9913,6 +9913,27 @@ impl FactStyleGenerator {
         .then_some(caller_type_idx)
     }
 
+    /// #602: the refusal for a call that spills its params to a params area
+    /// (more than 16 flat values) and needs a string converted between the
+    /// two components' encodings. No emitter copies the area and transcodes
+    /// within it.
+    fn spilled_params_transcode_refusal(
+        site: &AdapterSite,
+        options: &AdapterOptions,
+    ) -> crate::Error {
+        crate::Error::AdapterGeneration(format!(
+            "#602: the call to '{}' ({}) passes more than 16 flat parameters, so they travel \
+             in a params area in memory, and the two components use different string \
+             encodings ({:?} -> {:?}). meld has no transcoding adapter that copies a params \
+             area, so it can convert no string of this call, in a parameter or in the result. \
+             Refusing rather than handing the callee the caller's area.",
+            site.export_name,
+            site.import_module,
+            options.caller_string_encoding,
+            options.callee_string_encoding
+        ))
+    }
+
     /// #545: cross-encoding call whose result is one `string` / `list<T>`
     /// returned through the retptr convention. Composed from the emitters the
     /// async-lift adapters already use and test, so the sync path gets the
@@ -9958,6 +9979,15 @@ impl FactStyleGenerator {
             return refuse("the caller lowers more than one extra (retptr) parameter");
         }
         let r = &site.requirements;
+        // #602: with more than 16 flat params the caller lowers `(params_ptr,
+        // retptr)` and the callee lifts `(params_ptr)`, which passes the count
+        // check above. `pointer_pair_positions` still holds FLAT positions, so
+        // the copy step below took `(params_ptr, retptr)` for a string's
+        // `(ptr, len)`, and nothing copied the params area. Under multi memory
+        // the fused module trapped where the unfused one returns.
+        if r.params_area_byte_size.is_some() {
+            return Err(Self::spilled_params_transcode_refusal(site, options));
+        }
         let result_type = match r.result_wit_types.as_slice() {
             [
                 t @ (crate::parser::ComponentValType::String
@@ -10114,6 +10144,13 @@ impl FactStyleGenerator {
         // too: the callee got the caller's pointers, with no error. Refuse
         // every shape the emitters do not transcode.
         let r = &site.requirements;
+        // #602: a spilled params area is one of those shapes. It is refused
+        // under its own issue, so the message says what is missing.
+        if options.caller_string_encoding != options.callee_string_encoding
+            && r.params_area_byte_size.is_some()
+        {
+            return Err(Self::spilled_params_transcode_refusal(site, options));
+        }
         if options.caller_string_encoding != options.callee_string_encoding
             && !(r.params_area_byte_size.is_none()
                 && r.pointer_pair_positions.as_slice() == [0]

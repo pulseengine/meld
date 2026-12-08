@@ -2499,3 +2499,16 @@ artifacts:
       created-by: ai-assisted
       model: claude-fable-5-2
       timestamp: 2026-12-08T13:00:00Z
+  - id: SWV-182
+    type: sw-verification
+    title: "Verification of SR-172: spilled params that need a transcode are refused for every result shape"
+    status: implemented
+    release: v0.77.0
+    description: "meld-core/tests/params_area_transcode_602.rs runs five params-area fixtures from tests/fixtures/abi_diff unfused (wasmtime) and fused under multi and shared memory, and accepts only the unfused answer or a refusal whose message names #602; the same-encoding control must return 131144 under multi. In the differential ledger outcomes.tsv the three string-result fixtures moved from fused-trap to refused under multi, three invalid-string fixtures moved from match-trap to refused, and 80 rows that were already refused now give #602 as their reason. Observed failing before the change: the ledger run on c472fb2 records fused-trap for the three string-result fixtures."
+    links:
+      - type: verifies
+        target: SR-172
+    provenance:
+      created-by: ai-assisted
+      model: claude-fable-5-2
+      timestamp: 2026-12-08T14:00:00Z
