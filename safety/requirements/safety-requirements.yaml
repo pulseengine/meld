@@ -4777,3 +4777,26 @@ artifacts:
       created-by: ai-assisted
       model: claude-fable-5-2
       timestamp: 2026-12-08T14:00:00Z
+  - id: SR-173
+    type: sw-req
+    title: "A cross-encoding call transcodes every string it passes where that string sits, or is refused"
+    status: implemented
+    release: v0.77.0
+    description: "When the caller's and callee's string encodings differ, a fused call shall give the callee every string it passes in the callee's encoding and memory, or fuse shall refuse the call; it shall never forward a caller pointer or a caller-encoded string. (1) #603, #600: under multi memory a call with flat results whose strings are not the single (ptr, len) in params 0 and 1 (a string behind another field of a flat record, several strings, a list<string>) goes to a copy-step adapter that transcodes each unconditional (ptr, len) pair at its own flat position and each string inside a list element, in all six directions between utf8, utf16 and latin1+utf16. Under shared memory such a call is still refused (#600). (2) #600: a string or list behind an option, result or variant discriminant is not an unconditional pair, and neither transcoding route copies it, so a cross-encoding call that carries one is refused. Measured on main c472fb2 under multi memory: f(s: string, o: option<string>) utf16 to utf8 gave 33555009 where unfused gives 37945921, and f(o: option<string>) -> string gave 1002 where unfused gives 1069; both validated and ran at exit 0. (3) The value checks a transcoding adapter runs on what the callee receives read a string inside a list element in the callee's encoding; in the caller's they trapped on every non-ASCII string once such lists fused. Relation to SR-128: SR-128 refuses every cross-encoding call on the flat transcode path except one with a single top-level string in params 0 and 1; SR-173 narrows it under multi memory for the shapes the copy-step adapter transcodes (a string behind another field of a flat record, several strings, a list<string>), which now fuse, and leaves it as written under shared memory. SR-128's own text is unchanged. Its test cross_encoding_shapes_the_flat_transcoder_cannot_handle_are_refused changed with this requirement: issue600-list-string and issue603-record-string-id64 moved from refused under both strategies to equal to the unfused result under multi and refused under shared; issue600-list-option-string-utf8-to-utf16 is still refused under both; issue600-string-and-option-string and issue600-option-string-param-string-result were added, refused under both; and a refusal may name #545 as well as #600, because the return-area adapter refuses a shared-memory call before it looks at the shape. Not covered: transcoding within one shared memory, conditional strings (still refused), a params area (SR-172), the async adapters."
+    links:
+      - type: derives-from
+        target: SYS-4
+    fields:
+      verification-criteria: >
+        Fails if, under multi memory, any of issue603-record-string,
+        issue603-record-string-id64, issue600-list-string or the six
+        issue603-record-list-<caller>-to-<callee> fixtures gives a fused
+        result other than the unfused wasmtime result; if any of them
+        under shared memory gives anything but that result or a #600
+        refusal; or if issue600-string-and-option-string or
+        issue600-option-string-param-string-result fuses to a module whose
+        result differs from the unfused one.
+    provenance:
+      created-by: ai-assisted
+      model: claude-fable-5-2
+      timestamp: 2026-12-08T16:00:00Z

@@ -6531,7 +6531,17 @@ impl FactStyleGenerator {
             &site.requirements.flat_result_lifts,
             options.callee_memory,
             options.caller_memory != options.callee_memory,
-            options.caller_string_encoding,
+            // The param checks run on what the callee receives. A transcoding
+            // adapter has already decoded (and validated) each string in the
+            // caller's encoding and written it in the callee's, so a string
+            // inside a list element is checked in the callee's encoding.
+            // Checking the transcoded bytes in the caller's trapped on every
+            // non-ASCII string (#600, r1-list_string_utf8-latin1utf16_05).
+            if class == AdapterClass::Transcode {
+                options.callee_string_encoding
+            } else {
+                options.caller_string_encoding
+            },
             options.callee_string_encoding,
         )?;
 
@@ -10018,6 +10028,11 @@ impl FactStyleGenerator {
         if r.param_wit_types.len() < r.pointer_pair_positions.len() {
             return refuse("the WIT type of a (ptr, len) parameter is unknown");
         }
+        // #600: the copy step skips conditional pairs. An `option<string>`
+        // param next to a string result reached the callee uncopied.
+        if let Some(why) = Self::copy_step_gap(site, options) {
+            return Err(Self::untranscoded_shape_refusal(site, options, why));
+        }
         Self::guard_async_cross_encoding_strings(site)?;
 
         // Locals: caller params, then the same 23-local scratch block the async
@@ -10088,6 +10103,156 @@ impl FactStyleGenerator {
         Ok((caller_type_idx, body))
     }
 
+    /// #600: the refusal for a cross-encoding call in a shape no emitter
+    /// transcodes. `why` names the shape.
+    fn untranscoded_shape_refusal(
+        site: &AdapterSite,
+        options: &AdapterOptions,
+        why: &str,
+    ) -> crate::Error {
+        crate::Error::AdapterGeneration(format!(
+            "#600: the call to '{}' ({}) passes strings between components with different \
+             string encodings ({:?} -> {:?}), in a shape meld does not transcode: {why}. \
+             Refusing rather than handing the callee the caller's pointers.",
+            site.export_name,
+            site.import_module,
+            options.caller_string_encoding,
+            options.callee_string_encoding
+        ))
+    }
+
+    /// What [`Self::emit_param_copy_step`] does NOT copy, as a reason to
+    /// refuse, or `None` when the step covers every pointer the params carry.
+    ///
+    /// The step walks `pointer_pair_positions`, the UNCONDITIONAL `(ptr,
+    /// len)` pairs. It never looks at `conditional_pointer_pairs`, so a
+    /// string or list behind an option, result or variant discriminant would
+    /// reach the callee as the caller's pointer (#600: measured with
+    /// issue600-option-string-param-string-result, 1002 fused against 1069
+    /// unfused). It converts no resource handle inside a copied list either.
+    fn copy_step_gap(site: &AdapterSite, options: &AdapterOptions) -> Option<&'static str> {
+        let r = &site.requirements;
+        if !r.conditional_pointer_pairs.is_empty() {
+            return Some("a string or list sits inside an option, result or variant parameter");
+        }
+        if r.param_wit_types.len() != r.pointer_pair_positions.len()
+            || r.param_copy_layouts.len() != r.pointer_pair_positions.len()
+        {
+            return Some("the type of a (ptr, len) parameter is unknown");
+        }
+        if !options.inner_resource_fixups.is_empty() {
+            return Some("a list parameter holds resource handles");
+        }
+        None
+    }
+
+    /// #603: a cross-encoding call with flat results whose strings are not
+    /// the single `(ptr, len)` in params 0 and 1: a string behind another
+    /// field of a flat record, several strings, a `list<string>`.
+    ///
+    /// The flat emitters in [`Self::generate_transcoding_adapter`] read
+    /// params 0 and 1 whatever the signature. This adapter is the flat-result
+    /// twin of [`Self::generate_transcoding_retptr_adapter`]: the same
+    /// [`Self::emit_param_copy_step`] transcodes or copies every unconditional
+    /// pair at its own flat position, then the callee is called with the
+    /// rewritten locals and its flat results are returned (after post-return).
+    /// The same guard decides which nested shapes the step transcodes.
+    ///
+    /// Refused (#600): anything [`Self::copy_step_gap`] names, own<T> results,
+    /// and a call within one memory, which the copy step does not handle.
+    fn generate_transcoding_flat_adapter(
+        &self,
+        site: &AdapterSite,
+        merged: &MergedModule,
+        options: &AdapterOptions,
+        target_func: u32,
+        type_idx: u32,
+    ) -> Result<(u32, Function)> {
+        let refuse = |why: &str| Err(Self::untranscoded_shape_refusal(site, options, why));
+        let Some(func_type) = merged.types.get(type_idx as usize).cloned() else {
+            return refuse("the callee's core type is unknown");
+        };
+        if let Some(why) = Self::copy_step_gap(site, options) {
+            return refuse(why);
+        }
+        if !options.resource_new_calls.is_empty() {
+            return refuse("the call returns an owned resource");
+        }
+        if !site.crosses_memory
+            || options.caller_memory == options.callee_memory
+            || crate::merger::component_memory_index(merged, site.from_component)
+                != options.caller_memory
+            || crate::merger::component_memory_index(merged, site.to_component)
+                != options.callee_memory
+        {
+            return refuse(
+                "caller and callee share a memory, where only a single top-level string \
+                 parameter is transcoded",
+            );
+        }
+        if options.callee_realloc.is_none() {
+            return refuse("no callee realloc could be resolved (#515)");
+        }
+        // Nested shapes and directions the copy step would raw-copy.
+        Self::guard_async_cross_encoding_strings(site).map_err(|e| {
+            Self::untranscoded_shape_refusal(
+                site,
+                options,
+                &format!("the copy step does not transcode it ({e})"),
+            )
+        })?;
+
+        // Locals: params, then the copy step's block at the offsets the
+        // return-area twin uses (+0 new_ptr, +1..=+10 the nested per-element
+        // walk, 5 per depth and at most 2 deep, +12..=+17 the transcode
+        // loops), then one per result when post-return needs them saved.
+        let param_count = func_type.params.len();
+        let l_scratch = param_count as u32;
+        let transcode_base = l_scratch + 12;
+        let result_base = l_scratch + 18;
+        let mut local_decls = vec![(18u32, wasm_encoder::ValType::I32)];
+        let save_results = options.callee_post_return.is_some();
+        if save_results {
+            local_decls.extend(func_type.results.iter().map(|t| (1u32, *t)));
+        }
+        let mut body = Function::new(local_decls);
+
+        emit_resource_borrow_phase0(&mut body, &options.resource_rep_calls);
+
+        self.emit_param_copy_step(
+            &mut body,
+            site,
+            merged,
+            &func_type,
+            param_count,
+            param_count,
+            l_scratch,
+            transcode_base,
+            options.callee_realloc,
+        );
+
+        for i in 0..param_count {
+            body.instruction(&Instruction::LocalGet(i as u32));
+        }
+        body.instruction(&Instruction::Call(target_func));
+
+        if let Some(post_return) = options.callee_post_return {
+            let n = func_type.results.len() as u32;
+            for i in (0..n).rev() {
+                body.instruction(&Instruction::LocalSet(result_base + i));
+            }
+            for i in 0..n {
+                body.instruction(&Instruction::LocalGet(result_base + i));
+            }
+            body.instruction(&Instruction::Call(post_return));
+            for i in 0..n {
+                body.instruction(&Instruction::LocalGet(result_base + i));
+            }
+        }
+        body.instruction(&Instruction::End);
+        Ok((type_idx, body))
+    }
+
     /// Generate an adapter with string transcoding
     fn generate_transcoding_adapter(
         &self,
@@ -10151,25 +10316,29 @@ impl FactStyleGenerator {
         {
             return Err(Self::spilled_params_transcode_refusal(site, options));
         }
+        // `param_wit_types` has one entry per UNCONDITIONAL (ptr, len) pair, so
+        // it cannot see a string behind an option, result or variant
+        // discriminant: `f(s: string, o: option<string>)` passed this test and
+        // `o` reached the callee as the caller's pointer and length (#600,
+        // found with issue600-string-and-option-string). Conditional pairs
+        // are checked on their own.
         if options.caller_string_encoding != options.callee_string_encoding
-            && !(r.params_area_byte_size.is_none()
-                && r.pointer_pair_positions.as_slice() == [0]
+            && !(r.pointer_pair_positions.as_slice() == [0]
+                && r.conditional_pointer_pairs.is_empty()
                 && matches!(
-                    r.param_wit_types.first(),
-                    Some(crate::parser::ComponentValType::String)
-                )
-                && !r.param_wit_types[1..].iter().any(wit_may_contain_string))
+                    r.param_wit_types.as_slice(),
+                    [crate::parser::ComponentValType::String]
+                ))
         {
-            return Err(crate::Error::AdapterGeneration(format!(
-                "#600: the call to '{}' ({}) passes strings between components with \
-                 different string encodings ({:?} -> {:?}), in a shape meld does not \
-                 transcode: it transcodes a single top-level string parameter only. \
-                 Refusing rather than handing the callee the caller's pointers.",
-                site.export_name,
-                site.import_module,
-                options.caller_string_encoding,
-                options.callee_string_encoding
-            )));
+            // #603: every other shape goes to the copy-step adapter, which
+            // transcodes each unconditional pair where it sits, or refuses.
+            return self.generate_transcoding_flat_adapter(
+                site,
+                merged,
+                options,
+                target_func,
+                type_idx,
+            );
         }
 
         let func_type = merged.types.get(type_idx as usize);

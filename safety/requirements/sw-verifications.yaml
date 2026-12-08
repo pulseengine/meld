@@ -2512,3 +2512,16 @@ artifacts:
       created-by: ai-assisted
       model: claude-fable-5-2
       timestamp: 2026-12-08T14:00:00Z
+  - id: SWV-183
+    type: sw-verification
+    title: "Verification of SR-173: strings in records and lists are transcoded in place across encodings, hidden ones are refused"
+    status: implemented
+    release: v0.77.0
+    description: "meld-core/tests/record_string_transcode_603.rs runs issue603-record-string (3561624250), issue603-record-string-id64 (546085388) and six fixtures, one per ordered pair of differing encodings, that pass record { id, name, tag } and a list<string> in one call with a name that is non-ASCII and not latin1; each must give the unfused wasmtime answer under multi memory and that answer or a #600 refusal under shared. meld-core/tests/nested_string_transcode_600.rs requires issue600-list-string to match under multi (132104) and the two hidden-string fixtures (a string plus an option<string>; an option<string> param with a string result) to match or be refused, never differ. tests/abi_differential.rs cross_encoding_shapes_the_flat_transcoder_cannot_handle_are_refused pins which of five fixtures fuse and which are refused. Ledger outcomes.tsv: 15 rows moved from refused to match or match-trap under multi; 16 new rows; no row is wrong or fused-trap because of this change. Observed failing before the change: the two hidden-string tests (33555009 and 1002), and r1-list_string_utf8-latin1utf16_05 as fused-trap while the checks still read the caller's encoding."
+    links:
+      - type: verifies
+        target: SR-173
+    provenance:
+      created-by: ai-assisted
+      model: claude-fable-5-2
+      timestamp: 2026-12-08T16:00:00Z
