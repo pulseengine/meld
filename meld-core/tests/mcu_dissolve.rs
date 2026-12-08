@@ -17,8 +17,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use meld_core::mcu_dissolve::dissolve_fixups;
 use meld_core::merger::{
-    ImportCounts, MergedExport, MergedFuncType, MergedFunction, MergedGlobal, MergedModule,
-    SyntheticKind,
+    ImportCounts, MergedExport, MergedFuncType, MergedFunction, MergedGlobal, MergedImport,
+    MergedModule, SyntheticKind,
 };
 use meld_core::parser::{self, CoreModule, ParsedComponent};
 use meld_core::segments::{ElementSegmentMode, ReindexedElementItems, ReindexedElementSegment};
@@ -846,4 +846,168 @@ fn conservative_no_coalesce_when_unsure() {
         "unnamed same-init globals are not coalesced (no init-value guessing)"
     );
     assert_eq!(m.globals.len(), 2, "unnamed globals untouched");
+}
+
+// ---------------------------------------------------------------------------
+// Part 3 — a live trampoline to a residual import is devirtualized (#729)
+// ---------------------------------------------------------------------------
+
+/// The gust:hal shape: `write-bytes` is a residual import (the host provides
+/// it), so wit-component's shim trampoline stays live. Function indices:
+/// 0 = the import, 1 = the trampoline, 2 = `run`, which calls 1.
+fn residual_import_module() -> MergedModule {
+    let mut m = merged_base();
+    m.import_counts.func = 1;
+    // t0 = (i32, i32) -> i32 (write-bytes), t1 = () -> i32 (run).
+    m.types = vec![
+        MergedFuncType {
+            params: vec![ValType::I32, ValType::I32],
+            results: vec![ValType::I32],
+        },
+        MergedFuncType {
+            params: vec![],
+            results: vec![ValType::I32],
+        },
+    ];
+    m.imports = vec![MergedImport {
+        module: "gust:hal/log@0.1.1".to_string(),
+        name: "write-bytes".to_string(),
+        entity_type: wasm_encoder::EntityType::Function(0),
+        component_idx: Some(0),
+    }];
+    m.tables = vec![wasm_encoder::TableType {
+        element_type: RefType::FUNCREF,
+        minimum: 1,
+        maximum: Some(1),
+        table64: false,
+        shared: false,
+    }];
+    m.elements = vec![ReindexedElementSegment {
+        mode: ElementSegmentMode::Active {
+            table_index: 0,
+            offset: ConstExpr::i32_const(0),
+        },
+        element_type: RefType::FUNCREF,
+        items: ReindexedElementItems::Functions(vec![0]),
+        origins: Vec::new(),
+    }];
+    let mut tramp = Function::new([]);
+    tramp
+        .instructions()
+        .local_get(0)
+        .local_get(1)
+        .i32_const(0)
+        .call_indirect(0, 0)
+        .end();
+    let mut run = Function::new([]);
+    run.instructions()
+        .i32_const(4113)
+        .i32_const(15)
+        .call(1)
+        .end();
+    m.functions = vec![merged_func(0, tramp), merged_func(1, run)];
+    m.exports = vec![
+        MergedExport {
+            name: "0".to_string(),
+            kind: ExportKind::Func,
+            index: 1,
+        },
+        MergedExport {
+            name: "run".to_string(),
+            kind: ExportKind::Func,
+            index: 2,
+        },
+    ];
+    m
+}
+
+/// The direct-call targets of defined function `fi` (merged index).
+fn call_targets(m: &MergedModule, fi: u32) -> Vec<u32> {
+    let body = m.functions[(fi - m.import_counts.func) as usize]
+        .body
+        .clone()
+        .into_raw_body();
+    let fb = wasmparser::FunctionBody::new(wasmparser::BinaryReader::new(&body, 0));
+    fb.get_operators_reader()
+        .unwrap()
+        .into_iter()
+        .filter_map(|op| match op.unwrap() {
+            wasmparser::Operator::Call { function_index } => Some(function_index),
+            _ => None,
+        })
+        .collect()
+}
+
+// rivet: verifies SR-160
+#[test]
+fn a_live_trampoline_to_a_residual_import_is_called_directly() {
+    let mut m = residual_import_module();
+    let stats = dissolve_fixups(&mut m, &[]).unwrap();
+    assert_eq!(stats.trampolines_devirtualized, 1);
+    assert_eq!(call_targets(&m, 2), [0], "run calls write-bytes directly");
+    let names: Vec<&str> = m.exports.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["run"], "the now-dead trampoline loses its export");
+    assert_eq!(m.functions.len(), 2, "no function is removed");
+}
+
+// rivet: verifies SR-160
+#[test]
+fn a_trampoline_whose_slot_may_change_or_differ_is_left_alone() {
+    type Variant = (&'static str, fn(&mut MergedModule));
+    let variants: [Variant; 6] = [
+        ("table exported", |m| {
+            m.exports.push(MergedExport {
+                name: "t".to_string(),
+                kind: ExportKind::Table,
+                index: 0,
+            })
+        }),
+        ("table imported", |m| m.import_counts.table = 1),
+        ("table.set in a body", |m| {
+            let mut f = Function::new([]);
+            f.instructions()
+                .i32_const(0)
+                .ref_null(wasm_encoder::HeapType::Abstract {
+                    shared: false,
+                    ty: wasm_encoder::AbstractHeapType::Func,
+                })
+                .table_set(0)
+                .i32_const(0)
+                .end();
+            m.functions.push(merged_func(1, f));
+        }),
+        ("two segments write the slot", |m| {
+            let again = m.elements[0].clone();
+            m.elements.push(again);
+        }),
+        ("signature differs", |m| {
+            m.types.push(MergedFuncType {
+                params: vec![ValType::I32, ValType::I32],
+                results: vec![ValType::I64],
+            });
+            m.imports[0].entity_type = wasm_encoder::EntityType::Function(2);
+        }),
+        ("params not forwarded in order", |m| {
+            let mut tramp = Function::new([]);
+            tramp
+                .instructions()
+                .local_get(1)
+                .local_get(0)
+                .i32_const(0)
+                .call_indirect(0, 0)
+                .end();
+            m.functions[0] = merged_func(0, tramp);
+        }),
+    ];
+    for (what, change) in variants {
+        let mut m = residual_import_module();
+        change(&mut m);
+        let stats = dissolve_fixups(&mut m, &[]).unwrap();
+        assert_eq!(stats.trampolines_devirtualized, 0, "{what}");
+        assert_eq!(
+            call_targets(&m, 2),
+            [1],
+            "{what}: run still calls the trampoline"
+        );
+    }
 }

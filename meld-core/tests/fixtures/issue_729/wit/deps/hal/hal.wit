@@ -1,0 +1,8 @@
+package gust:hal@0.1.1;
+interface clock {
+  now-ticks: func() -> u64;
+  ticks-per-second: func() -> u64;
+}
+interface log {
+  write-bytes: func(bytes: list<u8>) -> u32;
+}

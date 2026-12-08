@@ -4672,3 +4672,25 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-12-04T23:00:00Z
+  - id: SR-160
+    type: sw-req
+    title: "Under --memory shared a live lowered-import trampoline to a residual import is replaced by a direct call when its table slot cannot change"
+    status: implemented
+    release: v0.77.0
+    description: "When a component's lowered import is not wired to another input (the host provides it), wit-component's shim trampoline stays live: the guest calls it and it call_indirects through a constant table slot to the import. Under --memory shared meld shall retarget every direct call of such a trampoline to the slot's function when the trampoline forwards its params in order with no locals, the table is defined, not exported and never written by table.set/grow/fill/copy/init, exactly one active segment with a constant offset fills the slot, and the trampoline's, the target's and the call_indirect's types are equal. The trampoline's keep-alive export is then dropped as for a dead one. A trampoline named by ref.func or an element item keeps its identity. Found on the gust:hal 0.1.1 world (#729): write-bytes (list<u8>) went through the shim, and the shim leaked the export \"0\"."
+    links:
+      - type: derives-from
+        target: SYS-4
+    fields:
+      verification-criteria: >
+        Fails if the issue_729 gust component fused under shared memory
+        has a call_indirect in run, exports "0", imports anything but the
+        four world functions, or hands write-bytes other than "hello from
+        gust" (multi-memory output, which keeps the shim, is the
+        reference); or if any of six unsound variants (table exported,
+        table imported, table.set in a body, two segments on the slot,
+        differing signature, params out of order) is devirtualized.
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-08T18:30:00Z
