@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 
 - wasmtime, wasmtime-wasi and wasmtime-environ 50.0.3 -> 51.0.1 (cranelift 0.138.1) for RUSTSEC-2026-0633..0648 (memory corruption on component instantiation, Cranelift overflows, a table.grow segfault). They are dev-dependencies of meld-core only: the meld binaries do not link wasmtime, so the exposure was test and CI hosts.
 
+### Fixed
+
+- Under `--memory shared --address-rebase` or `--pack-rebase` without `--share-stack`, each component's `__stack_pointer` now starts at its rebased address, so its shadow stack stays in its own region (#755, reported by cpetig). meld kept every stack pointer at its unrebased value, so a component placed above base 0 put its stack over other components' data: on cpetig's door-first composition the fused module returned wrong results from call 7, at exit 0. A stack meld cannot move soundly is now refused.
+
 ### Added
 
 - Under `--memory shared`, a call to a host-provided import that wit-component routed through its shim (a trampoline doing `call_indirect` on a constant table slot) becomes a direct call to the import when the slot provably cannot change, and the shim's `"0"` keep-alive export is dropped (#729). On the gust:hal 0.1.1 world, `log.write-bytes` (`list<u8>`) went through the shim; the fused `run` now calls the import directly.

@@ -4694,3 +4694,23 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-12-08T18:30:00Z
+  - id: SR-161
+    type: sw-req
+    title: "Under shared-memory address rebasing without --share-stack, each module's __stack_pointer moves with its data"
+    status: implemented
+    release: v0.77.0
+    description: "When --memory shared rebases modules (--address-rebase or --pack-rebase) and --share-stack is off, meld shall write each rebased module's __stack_pointer initialiser as base + sp, so its shadow stack stays in the module's own region. It shall refuse a module whose stack top lies above its reserved region, and a module with a __stack_pointer global that is not a defined mutable i32 with a constant initialiser, instead of emitting overlapping stacks. Reported by cpetig (#755): meld v0.76.0 kept every initialiser unrebased, and on the door-first composition temp's 12 KiB stack covered door's and alert's data, giving wrong results at exit 0; jess measured the same overlap on the RT1176 cascade. The refusal paths have no fixture."
+    links:
+      - type: derives-from
+        target: SYS-4
+    fields:
+      verification-criteria: >
+        Fails if either issue_755 composition fused with --pack-rebase
+        has stack-pointer initialisers other than base + sp per component,
+        or if 30,000 deterministic calls on the fused module differ from
+        the composed component under wasmtime, with and without
+        --share-stack.
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-08T20:30:00Z

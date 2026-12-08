@@ -426,8 +426,21 @@ impl Merger {
             // and first defined-function pass below. Converting it here would
             // miss `function_index_map`; defer it (placeholder now, real
             // value below) and never fall back to the module-local index.
+            // #755: a rebased module's `__stack_pointer` moves with its data.
+            let rebased_sp = shared_memory_plan.and_then(|plan| {
+                plan.stack_pointer_inits
+                    .get(&(comp_idx, mod_idx, import_global_count + old_idx as u32))
+                    .copied()
+            });
             let deferred_ref_func = ref_func_init_target(&global.init_expr_bytes);
-            let init_expr = if deferred_ref_func.is_some() {
+            let init_expr = if let Some(sp) = rebased_sp {
+                let sp = u32::try_from(sp).map(|v| v as i32).map_err(|_| {
+                    Error::MemoryStrategyUnsupported(format!(
+                        "#755: rebased `__stack_pointer` {sp} exceeds the 32-bit address space"
+                    ))
+                })?;
+                ConstExpr::i32_const(sp)
+            } else if deferred_ref_func.is_some() {
                 ConstExpr::ref_null(wasm_encoder::HeapType::FUNC)
             } else {
                 convert_init_expr(

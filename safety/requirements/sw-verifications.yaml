@@ -2460,3 +2460,16 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-12-08T18:30:00Z
+  - id: SWV-171
+    type: sw-verification
+    title: "Verification of SR-161: stack pointers rebased with their components"
+    status: implemented
+    release: v0.77.0
+    description: "meld-core/tests/stack_pointer_rebase_755.rs fuses cpetig's two compositions (tests/fixtures/issue_755, copied from cpetig/wasm-embedded 62f7ea6) under --memory shared --pack-rebase and checks the stack-pointer initialisers (door-first 2048/18544/29232, temp-first 12288/24000/29232), then runs 30,000 deterministic calls on the composed component (wasmtime component model) and the fused module, with and without --share-stack, and requires identical results. Control: without the rebase, door-first diverges at call 7 (Door(true, 558))."
+    links:
+      - type: verifies
+        target: SR-161
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-08T20:30:00Z
