@@ -10143,7 +10143,19 @@ impl FactStyleGenerator {
         if !options.inner_resource_fixups.is_empty() {
             return Some("a list parameter holds resource handles");
         }
-        None
+        // The route here compared encodings that default to utf8 when the
+        // resolver found no canonical options for a side; the emitters and
+        // the guard read the undefaulted ones and, with one missing, would
+        // copy every string untranscoded.
+        if r.caller_encoding.is_none() || r.callee_encoding.is_none() {
+            return Some("the string encoding of one side of the call is unknown");
+        }
+        // Each pair on its own: a pointer inside a list element that the
+        // emitter's type walk does not find stays a caller pointer.
+        r.param_copy_layouts
+            .iter()
+            .zip(&r.param_wit_types)
+            .find_map(|(layout, ty)| Self::param_pair_copy_gap(Some(layout), Some(ty)))
     }
 
     /// #603: a cross-encoding call with flat results whose strings are not
@@ -10315,6 +10327,19 @@ impl FactStyleGenerator {
             && r.params_area_byte_size.is_some()
         {
             return Err(Self::spilled_params_transcode_refusal(site, options));
+        }
+        // The encodings compared here default to utf8 when the resolver found
+        // no canonical options for a side. That is a guess about which bytes
+        // the strings hold; with exactly one side unknown the guess decides
+        // whether and how a string is transcoded.
+        if options.caller_string_encoding != options.callee_string_encoding
+            && (r.caller_encoding.is_none() || r.callee_encoding.is_none())
+        {
+            return Err(Self::untranscoded_shape_refusal(
+                site,
+                options,
+                "the string encoding of one side of the call is unknown",
+            ));
         }
         // `param_wit_types` has one entry per UNCONDITIONAL (ptr, len) pair, so
         // it cannot see a string behind an option, result or variant
@@ -14630,106 +14655,41 @@ impl FactStyleGenerator {
         let result_nested_string_ok = result_dir_is_implemented && result_inner_all_strings;
 
         let result_ok = result_top_level_ok || result_nested_string_ok;
-        // Every param that bears a byte-granular buffer must be TOP-LEVEL
-        // byte-granular (directly `Bulk{1}` or a bare position) — a nested
-        // (`list<string>`) param's inner string is still raw-copied by
-        // `emit_patch_nested_indirections`, so it stays fail-loud.
-        let all_param_strings_top_level = site
+        // #600: the decision is made PER PARAM, never across the collection.
+        // The predicate this replaces asked "does every param's element type
+        // yield only transcodable indirections" (`.all()`, vacuously true for
+        // a list whose element type `collect_indirections` cannot see into)
+        // and "does some param carry a nested string" (`.any()`). One
+        // `list<string>` param then vouched for every other list param, and
+        // `emit_param_nested_indirections` shallow-copied the others:
+        // `f(a: list<string>, b: list<record { s: string, n: u32 }>)` fused
+        // and handed the callee b's strings at the caller's addresses in the
+        // caller's encoding (issue600-list-string-and-list-record).
+        //
+        // [`Self::param_pair_copy_gap`] reads each pair's copy layout, which
+        // the resolver built from fully resolved types, against what the
+        // emitter will find in that pair's WIT type. A top-level string is
+        // transcoded in the six implemented directions (#272 inc 1/2/4a/4b);
+        // a list is allowed only when the emitter reaches every pointer its
+        // elements hold (#272 inc 5c, #286 5d).
+        let every_param_pair_is_copied = site
             .requirements
             .pointer_pair_positions
             .iter()
             .enumerate()
-            .all(|(i, _)| match site.requirements.param_copy_layouts.get(i) {
-                // Bare position (no recorded layout) → emitter treats it as a
-                // top-level byte-granular string (byte_mult falls back to 1).
-                None => true,
-                // Bears a byte-granular buffer ⇒ must be a TOP-LEVEL one (a
-                // direct `Bulk{1}`); a nested string (`list<string>`) is still
-                // raw-copied so it stays fail-loud.
-                Some(cl) if Self::layout_bears_byte_granular_buffer(cl) => {
-                    Self::layout_is_top_level_byte_granular(cl)
-                }
-                // Not a string at all (e.g. list<u32>): copied verbatim and
-                // encoding-independent — does not block the allow-through.
-                Some(_) => true,
+            .all(|(i, _)| {
+                Self::param_pair_copy_gap(
+                    site.requirements.param_copy_layouts.get(i),
+                    site.requirements.param_wit_types.get(i),
+                )
+                .is_none()
             });
 
-        // #272 inc 5c-a: a NESTED `list<string>` PARAM (one level of nesting) is
-        // now ALLOWED — but ONLY in the caller=Utf8 → callee=Utf16 direction (the
-        // single direction `emit_param_nested_indirections` transcodes; the
-        // same-encoding case never reaches here, it returns Ok early above) AND
-        // ONLY when every nested byte-granular indirection is a `string` (not a
-        // `list<u8>`). `emit_param_nested_indirections` transcodes exactly those
-        // inner strings; a nested `list<u8>` (is_string == false) in this
-        // direction would be DEEP-COPIED verbatim (correct — never transcoded),
-        // but the allow-set must equal the transcode-set, so we allow the nested
-        // case ONLY when ALL nested indirections are strings (a pure
-        // `list<string>` shape). Records / deeper / other-direction nested params
-        // stay fail-loud. Reads the SAME `collect_indirections` string-ness
-        // signal the emitter consults (via `param_wit_types`).
-        //
-        // #272 inc 5c-a (index-alignment fix): `param_wit_types` is now
-        // PER-POINTER-PAIR (one leaf WIT type per pointer pair, parallel to
-        // `param_copy_layouts`), so this whole-collection `.iter().all/any()`
-        // predicate and the emitter's `param_wit_types.get(pair_idx)` index the
-        // SAME space. A mixed `(u32, list<string>)` param list now yields
-        // `[list<string>]` (the u32 bears no pointer pair and is absent), so the
-        // guard's allow decision matches what the emitter actually transcodes —
-        // the previous per-top-level-param population let the guard allow a site
-        // the emitter then silently skipped. Each entry is a String or
-        // List/FixedSizeList leaf (never a scalar); a bare top-level `String`
-        // leaf hits the `_ => Vec::new()` arm and is handled by the top-level
-        // path, not this nested predicate.
-        let param_inner_all_strings = !site.requirements.param_wit_types.is_empty()
-            && site.requirements.param_wit_types.iter().all(|ty| {
-                let inner_indirections = match ty {
-                    crate::parser::ComponentValType::List(elem)
-                    | crate::parser::ComponentValType::FixedSizeList(elem, _) => {
-                        collect_indirections(elem, 0)
-                    }
-                    // A non-list pointer-pair leaf (a top-level `String`) has no
-                    // inner-element indirections to walk for the nested case; the
-                    // top-level path handles it.
-                    _ => Vec::new(),
-                };
-                // #286 5d: a leaf is transcodable iff `string` OR `list<string>`
-                // (depth-2 — `emit_param_nested_indirections` recurses one level);
-                // a nested `list<u8>` or deeper-than-2 nesting stays fail-loud.
-                // Same direction-agnostic decision as the result guard.
-                inner_indirections
-                    .iter()
-                    .all(indirection_transcodable_depth2)
-            })
-            // At least one param must actually carry a nested string for this
-            // predicate to widen the allow-set (a pure `list<u32>` has no inner
-            // indirections — `all` is vacuously true — but is encoding-independent
-            // and must not be mistaken for a nested string).
-            && site.requirements.param_wit_types.iter().any(|ty| match ty {
-                crate::parser::ComponentValType::List(elem)
-                | crate::parser::ComponentValType::FixedSizeList(elem, _) => {
-                    let inner = collect_indirections(elem, 0);
-                    !inner.is_empty() && inner.iter().all(indirection_transcodable_depth2)
-                }
-                _ => false,
-            });
-        // #272 inc 5c-b: the nested `list<string>` PARAM is now ALLOWED in ALL
-        // SIX param directions (`direction_is_implemented`) — inc 5c-a shipped
-        // only caller=Utf8 → callee=Utf16; inc 5c-b adds the other five
-        // (utf16→utf8, the two latin1-SOURCE and the two dest-latin1 directions),
-        // exactly as inc 5b completed the result side.
-        // `emit_param_nested_indirections` transcodes the inner strings for
-        // exactly these six directions, so the allow-set ≡ the emitter's
-        // nested-param transcode triggers. A nested `list<u8>` (is_string ==
-        // false) is deep-copied (never transcoded) in every direction; deeper
-        // list nesting and records-with-non-string still fail loud.
-        let param_nested_string_ok = direction_is_implemented && param_inner_all_strings;
-
-        // Params allowed iff there is no byte-granular param OR (every one is
-        // top-level OR the nested list<string> case is the implemented one) AND
-        // the caller→callee direction is implemented (utf8↔utf16 etc.).
-        let param_ok = !param_has_string
-            || (direction_is_implemented && all_param_strings_top_level)
-            || param_nested_string_ok;
+        // Params allowed iff every pair is one the copy step copies whole AND,
+        // when a pair carries a string, the caller→callee direction is one of
+        // the six implemented (utf8↔utf16 etc.).
+        let param_ok =
+            every_param_pair_is_copied && (!param_has_string || direction_is_implemented);
 
         if param_ok && result_ok {
             return Ok(());
@@ -14793,6 +14753,111 @@ impl FactStyleGenerator {
                         .any(|ip| Self::layout_bears_byte_granular_buffer(&ip.copy_layout))
             }
         }
+    }
+
+    /// #600: what [`Self::emit_param_copy_step`] would leave uncopied in ONE
+    /// `(ptr, len)` param, as a reason to refuse, or `None` when it copies
+    /// the pair whole.
+    ///
+    /// `layout` is the pair's copy layout. The resolver builds it from fully
+    /// resolved types, so its `inner_pointers` name every pointer a list
+    /// element holds, also behind a named record, a tuple, an inner list or
+    /// an option. `ty` is the pair's WIT type as the copy step sees it:
+    /// [`emit_param_nested_indirections`] finds inner pointers with
+    /// [`collect_indirections`], which does not follow a `Type(idx)`
+    /// reference and skips option, result and variant payloads. Where the two
+    /// disagree the emitter copies the element array and leaves a pointer
+    /// into the caller's memory, in the caller's encoding.
+    ///
+    /// A pair with no layout is read as a top-level string by the emitter
+    /// and is not a gap here.
+    fn param_pair_copy_gap(
+        layout: Option<&crate::resolver::CopyLayout>,
+        ty: Option<&crate::parser::ComponentValType>,
+    ) -> Option<&'static str> {
+        use crate::parser::ComponentValType as CVT;
+        use crate::resolver::CopyLayout;
+        let Some(CopyLayout::Elements {
+            element_size,
+            inner_pointers,
+            ..
+        }) = layout
+        else {
+            // A bare pair or a `Bulk`: one buffer, no pointers inside it.
+            return None;
+        };
+        if inner_pointers.is_empty() {
+            // The async guard has always refused a one-byte `Elements` next
+            // to a cross-encoding string (it cannot tell it from text).
+            return (*element_size == 1).then_some("a list parameter has one-byte elements");
+        }
+        let Some(CVT::List(elem) | CVT::FixedSizeList(elem, _)) = ty else {
+            return Some("the element type of a list parameter is unknown");
+        };
+        if !Self::nested_copy_reaches_every_pointer(layout.unwrap(), elem, 0) {
+            return Some(
+                "a list parameter's elements hold a string or list that the copy step does \
+                 not reach (inside a named record, a tuple, an option, result or variant, or \
+                 a nested list)",
+            );
+        }
+        // Allow-set = transcode-set (#272 inc 5c, #286 5d): every pointer in an
+        // element must be a string or a list of strings. An inner `list<u8>`
+        // or `list<u32>` stays refused, as it was before this was per param.
+        if !collect_indirections(elem, 0)
+            .iter()
+            .all(indirection_transcodable_depth2)
+        {
+            return Some("a list parameter's elements hold a list that is not a list of strings");
+        }
+        None
+    }
+
+    /// Does [`emit_param_nested_indirections`], walking elements of type
+    /// `elem`, copy every pointer that `layout` says such an element holds?
+    ///
+    /// It copies the pointers [`collect_indirections`] returns: a string
+    /// (transcoded), a list whose elements hold no pointers (copied), and one
+    /// level down a list whose elements hold only strings. `depth` is 0 for
+    /// the elements of a top-level list param and 1 for the elements of a
+    /// list inside them, where the emitter no longer recurses.
+    fn nested_copy_reaches_every_pointer(
+        layout: &crate::resolver::CopyLayout,
+        elem: &crate::parser::ComponentValType,
+        depth: u32,
+    ) -> bool {
+        let found = collect_indirections(elem, 0);
+        let inner_pointers = match layout {
+            // No pointers inside the buffer, whatever the type says.
+            crate::resolver::CopyLayout::Bulk { .. } => return true,
+            crate::resolver::CopyLayout::Elements { inner_pointers, .. } => inner_pointers,
+        };
+        if found.len() != inner_pointers.len() {
+            return false;
+        }
+        let mut by_offset: Vec<&crate::resolver::InnerPointer> = inner_pointers.iter().collect();
+        by_offset.sort_by_key(|ip| ip.byte_offset);
+        found.iter().zip(by_offset).all(|(ind, ip)| {
+            // A guarded pointer sits behind a discriminant the emitter never
+            // reads.
+            if !ip.guards.is_empty() || ip.byte_offset != ind.offset {
+                return false;
+            }
+            match &ind.kind {
+                IndirectionKind::String => {
+                    matches!(ip.copy_layout, crate::resolver::CopyLayout::Bulk { .. })
+                }
+                IndirectionKind::List { elem: inner } => {
+                    let sub = collect_indirections(inner, 0);
+                    (sub.is_empty() || (depth == 0 && sub.iter().all(|s| s.is_string())))
+                        && Self::nested_copy_reaches_every_pointer(
+                            &ip.copy_layout,
+                            inner,
+                            depth + 1,
+                        )
+                }
+            }
+        })
     }
 }
 
@@ -19443,6 +19508,61 @@ mod tests {
             FactStyleGenerator::guard_async_cross_encoding_strings(&site).is_err(),
             "#286 5d: a depth-2 list<list<u8>> param must stay FAIL-LOUD"
         );
+    }
+
+    /// #600 guard (NEGATIVE, param, decided per param): a `list<string>`
+    /// param next to a list whose elements hold a string the emitter's type
+    /// walk does not find. The layout, built from resolved types, says each
+    /// element of the second list holds a pointer; `collect_indirections`
+    /// finds none behind a `Type(idx)` element (a named record, a tuple, an
+    /// inner list) or inside an option. The first list used to vouch for the
+    /// second, on the async path and on both sync copy-step adapters.
+    #[test]
+    fn issue600_a_list_string_param_does_not_vouch_for_the_list_next_to_it() {
+        use crate::parser::{CanonStringEncoding, ComponentValType};
+        for (what, second) in [
+            ("list<Type(idx)>", ComponentValType::Type(7)),
+            (
+                "list<option<string>>",
+                ComponentValType::Option(Box::new(ComponentValType::String)),
+            ),
+        ] {
+            let (_merged, mut site) = xenc_list_string_param_merged_and_site(
+                CanonStringEncoding::Utf16,
+                CanonStringEncoding::Utf8,
+            );
+            FactStyleGenerator::guard_async_cross_encoding_strings(&site)
+                .expect("control: the list<string> param alone is allowed");
+            let layout = site.requirements.param_copy_layouts[0].clone();
+            site.requirements.pointer_pair_positions = vec![0, 2];
+            site.requirements.param_copy_layouts.push(layout);
+            site.requirements
+                .param_wit_types
+                .push(ComponentValType::List(Box::new(second)));
+            FactStyleGenerator::guard_async_cross_encoding_strings(&site).expect_err(what);
+            assert!(
+                FactStyleGenerator::copy_step_gap(&site, &AdapterOptions::default()).is_some(),
+                "{what}: the sync copy-step adapters must refuse it too"
+            );
+        }
+    }
+
+    /// The route into the copy-step adapters compares encodings that default
+    /// to utf8 when the resolver found no canonical options for one side. The
+    /// emitters read the undefaulted ones and would copy every string as it
+    /// is, so a call with one side unknown is refused.
+    #[test]
+    fn issue600_a_call_with_one_unknown_string_encoding_is_refused() {
+        use crate::parser::CanonStringEncoding;
+        let (_merged, mut site) = xenc_list_string_param_merged_and_site(
+            CanonStringEncoding::Utf16,
+            CanonStringEncoding::Utf8,
+        );
+        let options = AdapterOptions::default();
+        assert_eq!(FactStyleGenerator::copy_step_gap(&site, &options), None);
+        site.requirements.caller_encoding = None;
+        let why = FactStyleGenerator::copy_step_gap(&site, &options).expect("refused");
+        assert!(why.contains("encoding"), "{why}");
     }
 
     /// #286 5d guard (NEGATIVE, param — depth bound): a DEPTH-3

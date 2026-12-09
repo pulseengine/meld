@@ -50,8 +50,22 @@ issue599-u8_300	multi	match	-
 issue599-u8_300	shared	match	-
 issue600-list-option-string-utf8-to-utf16	multi	refused	AdapterGeneration #600	#600: refused (no per-element transcoding yet), was wrong
 issue600-list-option-string-utf8-to-utf16	shared	refused	AdapterGeneration #600	#600: refused (no per-element transcoding yet), was wrong
+issue600-list-record-string-u32	multi	refused	AdapterGeneration #600	#600
+issue600-list-record-string-u32	shared	refused	AdapterGeneration #600	#600
 issue600-list-string	multi	match	-	#600: transcoded per element under multi (SR-173), was refused
 issue600-list-string	shared	refused	AdapterGeneration #600	#600: refused (no per-element transcoding yet), was wrong
+issue600-list-string-and-list-list-string	multi	refused	AdapterGeneration #600	#600: a list<string> param vouched for the list next to it; was wrong before the guard was per param (863060580, unfused 2094449191), refused on c472fb2
+issue600-list-string-and-list-list-string	shared	refused	AdapterGeneration #600	#600
+issue600-list-string-and-list-list-string-string-result	multi	refused	AdapterGeneration #600	#600: a list<string> param vouched for the list next to it in the return-area adapter; was wrong on c472fb2 (863060580, unfused 2094449191)
+issue600-list-string-and-list-list-string-string-result	shared	refused	AdapterGeneration #545	#600
+issue600-list-string-and-list-option-string	multi	refused	AdapterGeneration #600	#600: a list<string> param vouched for the list next to it; was wrong before the guard was per param (863120131, unfused 572535525), refused on c472fb2
+issue600-list-string-and-list-option-string	shared	refused	AdapterGeneration #600	#600
+issue600-list-string-and-list-option-string-string-result	multi	refused	AdapterGeneration #600	#600: a list<string> param vouched for the list next to it in the return-area adapter; was wrong on c472fb2 (863120131, unfused 572535525)
+issue600-list-string-and-list-option-string-string-result	shared	refused	AdapterGeneration #545	#600
+issue600-list-string-and-list-record	multi	refused	AdapterGeneration #600	#600: a list<string> param vouched for the list next to it; was wrong before the guard was per param (986920292, unfused 568732098), refused on c472fb2
+issue600-list-string-and-list-record	shared	refused	AdapterGeneration #600	#600
+issue600-list-string-and-list-record-string-result	multi	refused	AdapterGeneration #600	#600: a list<string> param vouched for the list next to it in the return-area adapter; was wrong on c472fb2 (986920292, unfused 568732098)
+issue600-list-string-and-list-record-string-result	shared	refused	AdapterGeneration #545	#600
 issue600-option-string-param-string-result	multi	refused	AdapterGeneration #600	#600: an option<string> param was not copied by the return-area transcoding adapter; was wrong (1002, unfused 1069)
 issue600-option-string-param-string-result	shared	refused	AdapterGeneration #545	#600
 issue600-string-and-option-string	multi	refused	AdapterGeneration #600	#600: the option<string> behind a transcoded string was forwarded raw; was wrong (33555009, unfused 37945921)

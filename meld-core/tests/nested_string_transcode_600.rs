@@ -51,3 +51,61 @@ fn a_string_behind_an_option_next_to_a_top_level_string_is_not_forwarded_raw() {
 fn an_option_string_param_with_a_string_result_is_not_forwarded_raw() {
     check("issue600-option-string-param-string-result", 1069, false);
 }
+
+/// Two list params: a `list<string>`, which the copy step transcodes, and a
+/// list whose elements hold a string the copy step does not reach. The guard
+/// asked whether SOME param carried a transcodable nested string and whether
+/// ALL element types yielded only transcodable pointers, which is vacuously
+/// true for an element type it cannot see into, so the first list vouched for
+/// the second. Under multi memory the callee then read the second list's
+/// strings at the caller's addresses in the caller's encoding: 986920292
+/// (record), 863060580 (inner list) and 863120131 (option) at exit 0.
+// rivet: verifies SR-173
+// rivet: verifies SWV-183
+#[test]
+fn a_list_of_strings_does_not_vouch_for_the_list_next_to_it() {
+    check("issue600-list-string-and-list-record", 568732098, false);
+    check(
+        "issue600-list-string-and-list-list-string",
+        2094449191,
+        false,
+    );
+    check(
+        "issue600-list-string-and-list-option-string",
+        572535525,
+        false,
+    );
+}
+
+/// The same three calls returning a string, which selects the return-area
+/// transcoding adapter. It uses the same guard, and gave the same three wrong
+/// values on c472fb2.
+// rivet: verifies SR-173
+// rivet: verifies SWV-183
+#[test]
+fn a_list_of_strings_does_not_vouch_for_the_list_next_to_it_with_a_string_result() {
+    check(
+        "issue600-list-string-and-list-record-string-result",
+        568732098,
+        false,
+    );
+    check(
+        "issue600-list-string-and-list-list-string-string-result",
+        2094449191,
+        false,
+    );
+    check(
+        "issue600-list-string-and-list-option-string-string-result",
+        572535525,
+        false,
+    );
+}
+
+/// Control: the record list on its own was refused before and after; nothing
+/// vouches for it.
+// rivet: verifies SR-173
+// rivet: verifies SWV-183
+#[test]
+fn a_list_of_records_holding_a_string_alone_is_refused_or_right() {
+    check("issue600-list-record-string-u32", 2652877036, false);
+}
