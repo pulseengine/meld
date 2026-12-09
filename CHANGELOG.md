@@ -31,6 +31,7 @@ All notable changes to this project will be documented in this file.
 
 - Under `--memory shared`, a call to a host-provided import that wit-component routed through its shim (a trampoline doing `call_indirect` on a constant table slot) becomes a direct call to the import when the slot provably cannot change, and the shim's `"0"` keep-alive export is dropped (#729). On the gust:hal 0.1.1 world, `log.write-bytes` (`list<u8>`) went through the shim; the fused `run` now calls the import directly.
 - A test that a single pure synchronous component (one memory, no imports, no async) fuses into a core module with one memory, no imports and its exports unchanged, the shape synth compiles (#749, zwinger-core). Measured by hand: synth 0.90.0 compiles the fused module for Cortex-M.
+- `docs-inventory.json` for the site (#743 follow-up, docs-contribution): `cargo run -p meld-cli --example docs_inventory` lists every page under `docs/{tutorials,how-to,reference,explanation}/` with its title, Diátaxis type, `## ` anchors, sha256 and the tested snippets it quotes. Pages quote a snippet with `<!-- snippet:<id> command -->` and `<!-- snippet:<id> output -->` markers, and `docs_snippets` fails when a quoted block differs from `docs/snippets/<id>.cmd` or `.out`, or when a snippet lacks its output block. Attaching it to releases is a separate workflow change.
 
 ### Changed
 

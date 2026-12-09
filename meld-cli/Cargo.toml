@@ -38,6 +38,8 @@ serde_json.workspace = true
 wasmparser.workspace = true
 
 [dev-dependencies]
+# docs_inventory example and its test: page sha256 in docs-inventory.json
+sha2.workspace = true
 # For testing with WAT files
 wasmprinter.workspace = true
 # #692: the import-map golden test builds its input from WAT
