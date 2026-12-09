@@ -1,0 +1,4 @@
+package gust:os@0.1.0;
+interface taskdisp {
+  poll-task: func();
+}

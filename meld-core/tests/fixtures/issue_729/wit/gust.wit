@@ -1,0 +1,8 @@
+package gust:app;
+
+world app {
+  import gust:hal/clock@0.1.1;
+  import gust:hal/log@0.1.1;
+  import gust:os/taskdisp@0.1.0;
+  export run: func() -> u32;
+}

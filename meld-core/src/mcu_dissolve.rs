@@ -28,7 +28,17 @@
 //! it. Dropping the keep-alive export makes the function DCE-eligible, which
 //! is the minimal correct fix (#334); synth then DCEs the body.
 //!
-//! Both fixups are `--memory shared`-only. The non-shared / multi-memory
+//! ## Part 3 — devirtualize a LIVE trampoline to a residual import (#729)
+//!
+//! When the lowered import is not wired to another component (the host
+//! provides it, e.g. `gust:hal/log` `write-bytes`), the trampoline stays live:
+//! the guest calls it, and it `call_indirect`s through a constant slot of the
+//! shim table to the import. When that slot provably always holds the same
+//! function, every direct call to the trampoline is retargeted to that
+//! function, and the trampoline becomes dead (Part 2 then drops its export).
+//! See [`devirtualize_import_trampolines`] for the conditions.
+//!
+//! All fixups are `--memory shared`-only. The non-shared / multi-memory
 //! paths never call into this module, so their output is byte-for-byte
 //! unchanged.
 
@@ -51,6 +61,9 @@ pub struct DissolveStats {
     pub stack_pointers_coalesced: usize,
     /// Number of dead lowered-import trampoline keep-alive exports dropped.
     pub trampoline_exports_dropped: usize,
+    /// Number of live import trampolines whose callers now call the target
+    /// directly (#729).
+    pub trampolines_devirtualized: usize,
 }
 
 /// Apply both MCU-dissolve fixups in place. Caller gates this on
@@ -60,17 +73,24 @@ pub fn dissolve_fixups(
     components: &[ParsedComponent],
 ) -> Result<DissolveStats> {
     let stack_pointers_coalesced = coalesce_stack_pointers(merged, components)?;
-    let trampoline_exports_dropped = drop_dead_import_trampolines(merged)?;
+    let mut trampoline_exports_dropped = drop_dead_import_trampolines(merged)?;
+    let trampolines_devirtualized = devirtualize_import_trampolines(merged)?;
+    if trampolines_devirtualized > 0 {
+        trampoline_exports_dropped += drop_dead_import_trampolines(merged)?;
+    }
     let stats = DissolveStats {
         stack_pointers_coalesced,
         trampoline_exports_dropped,
+        trampolines_devirtualized,
     };
     if stats != DissolveStats::default() {
         log::info!(
             "#334 MCU-dissolve: coalesced {} duplicate __stack_pointer global(s), \
-             dropped {} dead lowered-import trampoline export(s)",
+             dropped {} dead lowered-import trampoline export(s), \
+             devirtualized {} live import trampoline(s)",
             stats.stack_pointers_coalesced,
             stats.trampoline_exports_dropped,
+            stats.trampolines_devirtualized,
         );
     }
     Ok(stats)
@@ -634,6 +654,266 @@ fn collect_reachable(body: &Function, out: &mut HashSet<u32>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Part 3 — devirtualize live trampolines to residual imports (#729)
+// ---------------------------------------------------------------------------
+
+/// Retarget every direct call (`call`, `return_call`) of a live trampoline
+/// `T` to the function `F` that `T` reaches through `call_indirect`, when that
+/// is provably the same call. Returns the number of trampolines retargeted.
+///
+/// `T` qualifies when all of these hold:
+/// - its body is exactly `local.get 0 … local.get n-1; i32.const K;
+///   call_indirect (type X) t`, with no declared locals, forwarding its `n`
+///   params in order;
+/// - table `t` is defined here (not imported), is not exported, and no body
+///   contains `table.set`, `table.grow`, `table.fill`, `table.copy` into it,
+///   or `table.init` into it, so its contents after instantiation are exactly
+///   its active segments;
+/// - exactly one active segment with a constant offset writes slot `K`, with
+///   a function `F` (not `T`, not a trap stub);
+/// - `T`'s type, `F`'s type and type `X` are equal, so the indirect call never
+///   traps on its signature check and `call F` takes and returns the same
+///   values.
+///
+/// `ref.func T` and element items naming `T` are left alone (a funcref's
+/// identity is observable), so such a `T` stays reachable and keeps its export.
+fn devirtualize_import_trampolines(merged: &mut MergedModule) -> Result<usize> {
+    let func_base = merged.import_counts.func;
+    let import_func_types: Vec<u32> = merged
+        .imports
+        .iter()
+        .filter_map(|i| match i.entity_type {
+            wasm_encoder::EntityType::Function(t) => Some(t),
+            _ => None,
+        })
+        .collect();
+    let func_type = |fi: u32| -> Option<u32> {
+        if fi < func_base {
+            import_func_types.get(fi as usize).copied()
+        } else {
+            merged.defined_func(fi).map(|f| f.type_idx)
+        }
+    };
+    let same_type = |a: u32, b: u32| -> bool {
+        match (merged.types.get(a as usize), merged.types.get(b as usize)) {
+            (Some(x), Some(y)) => x.params == y.params && x.results == y.results,
+            _ => false,
+        }
+    };
+
+    // Tables whose contents may change after instantiation.
+    let mut unstable: HashSet<u32> = (0..merged.import_counts.table).collect();
+    for e in &merged.exports {
+        if matches!(e.kind, EncoderExportKind::Table) {
+            unstable.insert(e.index);
+        }
+    }
+    for f in &merged.functions {
+        let section = one_func_code_section(&f.body);
+        let reader = CodeSectionReader::new(BinaryReader::new(&section, 0))?;
+        for b in reader {
+            for op in b?.get_operators_reader()? {
+                match op? {
+                    Operator::TableSet { table }
+                    | Operator::TableGrow { table }
+                    | Operator::TableFill { table }
+                    | Operator::TableInit { table, .. } => {
+                        unstable.insert(table);
+                    }
+                    Operator::TableCopy { dst_table, .. } => {
+                        unstable.insert(dst_table);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    // Slot -> the one function an active segment writes there; `None` when
+    // two segments write it or the item is not a plain function reference.
+    let mut slots: HashMap<(u32, u32), Option<u32>> = HashMap::new();
+    for seg in &merged.elements {
+        let ElementSegmentMode::Active {
+            table_index,
+            offset,
+        } = &seg.mode
+        else {
+            continue;
+        };
+        let mut enc = Vec::new();
+        wasm_encoder::Encode::encode(offset, &mut enc);
+        // ConstExpr encodes with its trailing `end`.
+        let base = enc
+            .strip_suffix(&[0x0b])
+            .and_then(read_i32_const)
+            .and_then(|v| u32::try_from(v).ok());
+        let items: Vec<Option<u32>> = match &seg.items {
+            ReindexedElementItems::Functions(fs) => fs.iter().map(|&f| Some(f)).collect(),
+            ReindexedElementItems::Expressions(es) => es
+                .iter()
+                .map(|e| match e {
+                    ParsedConstExpr::RefFunc(f) => Some(*f),
+                    _ => None,
+                })
+                .collect(),
+        };
+        let Some(base) = base else {
+            // A non-constant offset may write any slot of this table.
+            unstable.insert(*table_index);
+            continue;
+        };
+        for (j, item) in items.into_iter().enumerate() {
+            let key = (*table_index, base + j as u32);
+            slots.entry(key).and_modify(|v| *v = None).or_insert(item);
+        }
+    }
+
+    let trap_stubs: HashSet<u32> = merged
+        .functions
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| f.synthetic_kind == Some(SyntheticKind::TrapStub))
+        .map(|(i, _)| func_base + i as u32)
+        .collect();
+
+    let mut retarget: HashMap<u32, u32> = HashMap::new();
+    for (i, f) in merged.functions.iter().enumerate() {
+        let tramp = func_base + i as u32;
+        let Some(nparams) = merged
+            .types
+            .get(f.type_idx as usize)
+            .map(|t| t.params.len())
+        else {
+            continue;
+        };
+        let Some((k, ty, table)) = match_forwarding_trampoline(&f.body, nparams)? else {
+            continue;
+        };
+        if unstable.contains(&table) {
+            continue;
+        }
+        let Some(Some(target)) = slots.get(&(table, k)).copied() else {
+            continue;
+        };
+        if target == tramp || trap_stubs.contains(&target) {
+            continue;
+        }
+        let Some(target_ty) = func_type(target) else {
+            continue;
+        };
+        if same_type(f.type_idx, target_ty) && same_type(f.type_idx, ty) {
+            retarget.insert(tramp, target);
+        }
+    }
+    if retarget.is_empty() {
+        return Ok(0);
+    }
+
+    for (i, f) in merged.functions.iter_mut().enumerate() {
+        if retarget.contains_key(&(func_base + i as u32)) {
+            continue;
+        }
+        if let Some(body) = retarget_calls(&f.body, &retarget)? {
+            f.body = body;
+        }
+    }
+    if let Some(s) = merged.start_function
+        && let Some(&t) = retarget.get(&s)
+    {
+        merged.start_function = Some(t);
+    }
+    Ok(retarget.len())
+}
+
+/// Match `local.get 0 … local.get n-1; i32.const K; call_indirect (type X) t;
+/// end` with no declared locals. Returns `(K, X, t)`.
+fn match_forwarding_trampoline(body: &Function, nparams: usize) -> Result<Option<(u32, u32, u32)>> {
+    let section = one_func_code_section(body);
+    let reader = CodeSectionReader::new(BinaryReader::new(&section, 0))?;
+    let Some(b) = reader.into_iter().next() else {
+        return Ok(None);
+    };
+    let b = b?;
+    if b.get_locals_reader()?.get_count() != 0 {
+        return Ok(None);
+    }
+    let ops: Vec<Operator> = b
+        .get_operators_reader()?
+        .into_iter()
+        .collect::<std::result::Result<_, _>>()?;
+    if ops.len() != nparams + 3 {
+        return Ok(None);
+    }
+    for (i, op) in ops[..nparams].iter().enumerate() {
+        if !matches!(op, Operator::LocalGet { local_index } if *local_index as usize == i) {
+            return Ok(None);
+        }
+    }
+    match (&ops[nparams], &ops[nparams + 1], &ops[nparams + 2]) {
+        (
+            Operator::I32Const { value },
+            Operator::CallIndirect {
+                type_index,
+                table_index,
+            },
+            Operator::End,
+        ) if *value >= 0 => Ok(Some((*value as u32, *type_index, *table_index))),
+        _ => Ok(None),
+    }
+}
+
+/// Copy `body`, replacing the target of every `call` / `return_call` found
+/// in `map`. `None` when nothing changed.
+fn retarget_calls(body: &Function, map: &HashMap<u32, u32>) -> Result<Option<Function>> {
+    let raw = body.clone().into_raw_body();
+    let fb = wasmparser::FunctionBody::new(BinaryReader::new(&raw, 0));
+    let mut locals = Vec::new();
+    let mut reader = fb.get_locals_reader()?;
+    for _ in 0..reader.get_count() {
+        let (count, ty) = reader.read()?;
+        let ty = match ty {
+            wasmparser::ValType::I32 => ValType::I32,
+            wasmparser::ValType::I64 => ValType::I64,
+            wasmparser::ValType::F32 => ValType::F32,
+            wasmparser::ValType::F64 => ValType::F64,
+            wasmparser::ValType::V128 => ValType::V128,
+            other => {
+                return Err(Error::EncodingError(format!(
+                    "mcu_dissolve: unexpected local type {other:?}"
+                )));
+            }
+        };
+        locals.push((count, ty));
+    }
+    let mut ops = fb.get_operators_reader()?;
+    let mut out = Function::new(locals);
+    let mut last = ops.original_position() as usize;
+    let mut changed = false;
+    while !ops.eof() {
+        let start = ops.original_position() as usize;
+        let op = ops.read()?;
+        let end = ops.original_position() as usize;
+        let new = match op {
+            Operator::Call { function_index } => map
+                .get(&function_index)
+                .map(|&t| wasm_encoder::Instruction::Call(t)),
+            Operator::ReturnCall { function_index } => map
+                .get(&function_index)
+                .map(|&t| wasm_encoder::Instruction::ReturnCall(t)),
+            _ => None,
+        };
+        if let Some(ins) = new {
+            out.raw(raw[last..start].iter().copied());
+            out.instruction(&ins);
+            last = end;
+            changed = true;
+        }
+    }
+    out.raw(raw[last..].iter().copied());
+    Ok(changed.then_some(out))
 }
 
 // ---------------------------------------------------------------------------
