@@ -106,7 +106,8 @@ while IFS= read -r line; do
     "* Theory: Set is predicative" | "* Theory: Rewrite rules are not allowed" | \
     "* Axioms:"* | "* Constants/Inductives relying on type-in-type:"* | \
     "* Constants/Inductives relying on unsafe (co)fixpoints:"* | \
-    "* Inductives whose positivity is assumed:"*) ;;
+    "* Inductives whose positivity is assumed:"* | \
+    "* Inductives relying on indices not mattering:"*) ;;
     *) echo "::error::coqchk summary line this check does not judge: $line"; fail=1 ;;
   esac
 done < <(printf '%s\n' "$summary" | grep '^\* ')
@@ -120,6 +121,17 @@ for cat in "Constants/Inductives relying on type-in-type" \
   got=$(section "$cat")
   [ "$got" = "<none>" ] || { echo "::error::$cat: $got"; fail=1; }
 done
+
+# Rocq 9.3 coqchk added this category. It lists inductives whose
+# elimination relies on indices not mattering; on 9.3 that is Corelib and
+# Stdlib equality (eq, eq_dep, eq_true) and btauto. Those are the prover's own
+# trust base. One of meld's own inductives here fails the check.
+while IFS= read -r ind; do
+  case "$ind" in
+    "<none>" | "" | Corelib.* | Stdlib.*) ;;
+    *) echo "::error::Inductives relying on indices not mattering: $ind is outside Corelib/Stdlib"; fail=1 ;;
+  esac
+done < <(section "Inductives relying on indices not mattering")
 
 allow=$(sed 's/#.*//' proofs/kernel-axioms-allowlist.txt | tr -d ' \t' | grep -v '^$' || true)
 axioms=$(section "Axioms")

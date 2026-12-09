@@ -83,6 +83,12 @@ pub(crate) struct SharedMemoryPlan {
     /// SR-70: per-module placement, in assignment order (deterministic — the
     /// modules are visited in component/module index order).
     pub(crate) placements: Vec<PlacementEntry>,
+    /// #755: under `--address-rebase` / `--pack-rebase` without `--share-stack`,
+    /// the rebased initial value of each module's `__stack_pointer`, keyed by
+    /// `(component, module, module-absolute global index)`. The merger writes
+    /// it in place of the module's own `i32.const`, so each shadow stack sits
+    /// in its module's own region instead of at the unrebased low addresses.
+    pub(crate) stack_pointer_inits: HashMap<(usize, usize, u32), u64>,
 }
 
 impl Merger {
@@ -119,6 +125,10 @@ impl Merger {
         // `check_share_stack_call_topology` also destructures.
         let mut stackless: std::collections::HashSet<(usize, usize)> =
             std::collections::HashSet::new();
+        // #755: per rebased module, `Some((global index, sp))` for a readable
+        // `__stack_pointer` marker, `None` for a stackless module. A named but
+        // unreadable marker is refused when the plan is built.
+        let mut stack_pointers: HashMap<(usize, usize), Option<(u32, u64)>> = HashMap::new();
 
         for (comp_idx, component) in components.iter().enumerate() {
             // SR-86: a domain's plan sees only its own components, so each
@@ -152,6 +162,25 @@ impl Merger {
                                 stackless.insert(e.key);
                             }
                             share_entries.push((e.key, e.sp, e.extent));
+                        }
+                        if !self.share_stack {
+                            let sp = match (
+                                module_global_index_by_name(module, "__stack_pointer"),
+                                module_stack_pointer_marker(module),
+                            ) {
+                                (Some(g), Some(sp)) => Some((g, sp)),
+                                (None, _) => None,
+                                (Some(_), None) => {
+                                    return Err(Error::MemoryStrategyUnsupported(format!(
+                                        "#755: component {comp_idx} module {mod_idx} has a \
+                                         `__stack_pointer` global that is not a defined mutable \
+                                         `i32` with a constant initialiser, so meld cannot move \
+                                         its shadow stack with its data under address \
+                                         rebasing. Use --share-stack, or --memory multi."
+                                    )));
+                                }
+                            };
+                            stack_pointers.insert((comp_idx, mod_idx), sp);
                         }
                         module_memories.push(((comp_idx, mod_idx), module_memory, extent));
                     }
@@ -190,6 +219,7 @@ impl Merger {
         // whichever packing branch ran. This is the value the byte-paged
         // memory is declared with, before any rounding to 64 KiB pages.
         let mut packed_total_bytes: Option<u64> = None;
+        let mut stack_pointer_inits: HashMap<(usize, usize, u32), u64> = HashMap::new();
         let overflow =
             || Error::MemoryStrategyUnsupported("shared memory size overflow".to_string());
 
@@ -294,6 +324,24 @@ impl Merger {
                         "page-granular",
                     ),
                 };
+                // #755: the shadow stack moves with the data. Sound only when
+                // the stack lies inside the module's own reserved region,
+                // which holds for a stack-first module (stack below its data)
+                // and for one whose stack sits under `__heap_base`.
+                if let Some(Some((global, sp))) = stack_pointers.get(key).copied() {
+                    if sp > stride {
+                        return Err(Error::MemoryStrategyUnsupported(format!(
+                            "#755: component {} module {}: its `__stack_pointer` starts at {sp}, \
+                             above the {stride} bytes meld reserves for the module, so its \
+                             shadow stack would run into the next component after rebasing. \
+                             Link it with -Wl,--stack-first, or use --share-stack.",
+                            key.0, key.1
+                        )));
+                    }
+                    if base_bytes != 0 {
+                        stack_pointer_inits.insert((key.0, key.1, global), base_bytes + sp);
+                    }
+                }
                 placements.push(PlacementEntry {
                     component: key.0,
                     module: key.1,
@@ -350,6 +398,7 @@ impl Merger {
             shared_stack_top,
             stackless_providers: stackless.len(),
             placements,
+            stack_pointer_inits,
         }))
     }
 

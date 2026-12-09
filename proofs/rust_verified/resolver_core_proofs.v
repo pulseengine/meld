@@ -408,6 +408,18 @@ Proof.
   apply build_index_map_aux_bounded in Hin. lia.
 Qed.
 
+(* Local copy of the stdlib lemma, which Rocq 9.3 moved from FinFun to
+   Finite; stated here so the proof compiles on either stdlib. *)
+Lemma injective_map_NoDup_local :
+  forall (A B : Type) (f : A -> B) (l : list A),
+    (forall x y, f x = f y -> x = y) -> NoDup l -> NoDup (map f l).
+Proof.
+  intros A B f l Hinj Hnd.
+  induction Hnd as [|a l Hnotin Hnd IH]; simpl; constructor; auto.
+  intro Hin. apply in_map_iff in Hin. destruct Hin as [y [Hy Hiny]].
+  apply Hinj in Hy. subst. contradiction.
+Qed.
+
 (* Helper: NoDup for build_index_map_aux *)
 Lemma build_index_map_aux_NoDup :
   forall import_count defined_counts cumulative,
@@ -418,7 +430,7 @@ Proof.
   - simpl. constructor.
   - simpl. apply NoDup_app.
     + (* NoDup in the mapped seq for this module *)
-      apply FinFun.Injective_map_NoDup.
+      apply injective_map_NoDup_local.
       * intros x y Heq. lia.
       * apply seq_NoDup.
     + (* NoDup in the rest *)
