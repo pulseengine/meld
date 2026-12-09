@@ -153,10 +153,16 @@ jobs:
           fi
           [ "$fail" -eq 0 ]
 
+      # nixpkgs is pinned to one commit, like the Rust toolchain. The unpinned
+      # nixos-unstable channel moved to Rocq 9.3.0 on its own and broke this job
+      # on #761 (a moved stdlib lemma and a new coqchk summary category).
+      # f13cc2263db2 gives Rocq 9.3.0 / OCaml 5.5.2; kernel_check.sh passed on
+      # it locally (27 files, 230 libraries, no axioms outside the allowlist).
+      # Move the pin in its own PR, after a local kernel check on the new rev.
       - name: Install Nix
         uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
-          nix_path: nixpkgs=channel:nixos-unstable
+          nix_path: nixpkgs=https://github.com/NixOS/nixpkgs/archive/f13cc2263db2091fb4650f8029eb334455cbde33.tar.gz
 
       - name: Setup Bazel
         uses: bazel-contrib/setup-bazel@f34d6a05eae3c24acab7fa54587492daeaeffdab # 0.19.2
