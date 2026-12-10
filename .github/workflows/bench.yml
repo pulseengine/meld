@@ -19,19 +19,18 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 on:
-  # Not on push to main: each change already ran this on its PR, and the
-  # main re-run only queued on the shared rust-cpu pool (measured ~100 min
-  # queue per main push, 2026-10). A nightly run still covers main itself.
+  # Nightly and on demand only: not on pull_request since 2026-12-10, to
+  # free the shared rust-cpu pool (weekday p90 queue of 163 min), and not on
+  # push to main since 2026-10. A failed scheduled run opens or comments an
+  # issue through nightly-failure-issue.yml.
   schedule:
     - cron: '47 2 * * *'
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths-ignore:
-      - '**/*.md'
-      - 'safety/**'
-      - 'scripts/mythos/**'
-      - 'tools/*.py'
+    inputs:
+      plant_failure:
+        description: "Planted control: skip the bench, fail on purpose, and check that the nightly failure issue opens"
+        type: boolean
+        default: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -40,6 +39,7 @@ env:
 jobs:
   bench-smoke:
     name: Bench compile-only
+    if: ${{ !inputs.plant_failure }}
     # Routes fork PRs to GitHub-hosted runners by default. This is NOT a security
     # boundary: a fork PR can edit this file. Isolation is enforced by the org's
     # smithy runner-group policy and fork-PR approval (pulseengine/warte#35).
@@ -66,3 +66,23 @@ jobs:
 
       - name: Compile benches (no run)
         run: cargo bench --locked -p meld-core --no-run
+
+  # Planted control for the failure path below: a dispatch with
+  # plant_failure fails here, on a GitHub-hosted runner, and must open or
+  # comment the "Nightly Bench Smoke failed" issue.
+  planted-failure:
+    name: Planted failure (dispatch only)
+    if: ${{ inputs.plant_failure }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Fail on purpose
+        run: |
+          echo "::error::planted failure: the nightly failure issue must open"
+          exit 1
+
+  nightly-failure:
+    needs: [bench-smoke, planted-failure]
+    if: failure() && (github.event_name == 'schedule' || inputs.plant_failure)
+    permissions:
+      issues: write
+    uses: ./.github/workflows/nightly-failure-issue.yml
