@@ -696,3 +696,5 @@ issue600-string-and-list-list-u32	multi	refused	AdapterGeneration #600	#600: inn
 issue600-string-and-list-list-u32	shared	refused	AdapterGeneration #600	#600
 issue600-string-and-list3-u32	multi	refused	AdapterGeneration #600	#600: depth-3 lists next to a string reached the callee as caller pointers (0, unfused 16) at 2d928b3 before the per-param guard; refused on c472fb2
 issue600-string-and-list3-u32	shared	refused	AdapterGeneration #600	#600
+issue600-string-and-option-list-u32	multi	refused	AdapterGeneration #600	#600: a list behind an option next to a string reached the callee as a caller pointer on c472fb2
+issue600-string-and-option-list-u32	shared	refused	AdapterGeneration #600	#600: matched on c472fb2 (the caller pointer is valid in one memory); refused by the copy step

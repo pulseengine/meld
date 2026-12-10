@@ -122,3 +122,15 @@ fn a_nested_list_next_to_a_string_is_not_forwarded_raw() {
     check("issue600-string-and-list-list-u32", 63554015, false);
     check("issue600-string-and-list3-u32", 16, false);
 }
+
+/// A list of numbers behind an option next to a string. The list does not
+/// depend on the encoding, but it is not an unconditional (ptr, len) pair, so
+/// the single-string transcoder on c472fb2 forwarded its pointer into the
+/// callee's memory under --memory multi. Under --memory shared that pointer
+/// was valid and the answer right; the copy step refuses both (SR-173 (2)).
+// rivet: verifies SR-173
+// rivet: verifies SWV-183
+#[test]
+fn a_list_behind_an_option_next_to_a_string_is_not_forwarded_raw() {
+    check("issue600-string-and-option-list-u32", 200016, false);
+}
