@@ -1,0 +1,40 @@
+name: Nightly failure issue
+
+# Called by the nightly-only workflows (Coverage, Bench Smoke, Fuzz Smoke)
+# when a scheduled run fails. Those jobs left pull_request on 2026-12-10 to
+# free the shared rust-cpu pool, so nothing else shows a nightly failure:
+# this keeps one open issue per workflow and comments each failing run on it.
+#
+# Security note: the only inputs are the caller's workflow name and run URL,
+# both from the GitHub context of a scheduled or manual run on this
+# repository; they reach the shell through env, never interpolated.
+
+on:
+  workflow_call:
+
+jobs:
+  report:
+    name: Open or update the nightly failure issue
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      - name: Open or comment the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          WORKFLOW: ${{ github.workflow }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+        run: |
+          title="Nightly $WORKFLOW failed"
+          body="Run $RUN_URL ($GITHUB_EVENT_NAME) failed on $SHA."
+          num=$(gh issue list --state open --search "\"$title\" in:title" \
+                  --json number,title --jq ".[] | select(.title == \"$title\") | .number" | head -n1)
+          if [ -n "$num" ]; then
+            gh issue comment "$num" --body "$body"
+            echo "::notice::commented on #$num"
+          else
+            gh issue create --title "$title" --body "$body
+          This issue stays open until a maintainer closes it; later failures of the same workflow add a comment here."
+          fi

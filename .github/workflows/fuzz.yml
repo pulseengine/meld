@@ -22,19 +22,13 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 on:
-  # Not on push to main: each change already ran this on its PR, and the
-  # main re-run only queued on the shared rust-cpu pool (measured ~100 min
-  # queue per main push, 2026-10). A nightly run still covers main itself.
+  # Nightly and on demand only: not on pull_request since 2026-12-10, to
+  # free the shared rust-cpu pool (weekday p90 queue of 163 min), and not on
+  # push to main since 2026-10. A failed scheduled run opens or comments an
+  # issue through nightly-failure-issue.yml.
   schedule:
     - cron: '17 2 * * *'
   workflow_dispatch:
-  pull_request:
-    branches: [main]
-    paths-ignore:
-      - '**/*.md'
-      - 'safety/**'
-      - 'scripts/mythos/**'
-      - 'tools/*.py'
 
 env:
   CARGO_TERM_COLOR: always
@@ -167,3 +161,10 @@ jobs:
           name: fuzz-artifacts
           path: fuzz/artifacts/
           if-no-files-found: ignore
+
+  nightly-failure:
+    needs: [fuzz-smoke]
+    if: failure() && github.event_name == 'schedule'
+    permissions:
+      issues: write
+    uses: ./.github/workflows/nightly-failure-issue.yml
