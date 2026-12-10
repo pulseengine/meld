@@ -4723,6 +4723,8 @@ artifacts:
     links:
       - type: derives-from
         target: SYS-4
+      - type: refines
+        target: SR-136
     fields:
       verification-criteria: >
         Fails if the callee realloc of the
@@ -4764,6 +4766,8 @@ artifacts:
     links:
       - type: derives-from
         target: SYS-4
+      - type: refines
+        target: SR-128
     fields:
       verification-criteria: >
         Fails if a params-area fixture that needs a string transcoded
@@ -4786,6 +4790,10 @@ artifacts:
     links:
       - type: derives-from
         target: SYS-4
+      - type: refines
+        target: SR-128
+      - type: refines
+        target: SR-172
     fields:
       verification-criteria: >
         Fails if, under multi memory, any of issue603-record-string,

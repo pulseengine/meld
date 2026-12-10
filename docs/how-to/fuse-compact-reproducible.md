@@ -9,19 +9,37 @@ fits a small memory and rebuilds to the same bytes every time.
 places each component's data right after the previous component's last data
 segment, instead of at fixed 64 KiB steps.
 
+<!-- snippet:fuse-pack-rebase command -->
 ```sh
 SOURCE_DATE_EPOCH=0 meld fuse consumer.comp.wasm provider.comp.wasm --memory shared --pack-rebase --reproducible -o fused.wasm
 ```
-
-meld prints the inputs, validates the output, and reports its size:
-
+<!-- snippet:fuse-pack-rebase output -->
 ```text
+Meld v<VERSION> - Static Component Fusion
+Using shared memory
+Compact used-extent rebasing (--pack-rebase): sound only for components that address nothing above their last data segment
+
+Inputs:
+  consumer.comp.wasm (3433 bytes)
+  provider.comp.wasm (5404 bytes)
+
+Fusing 2 components...
+
+Validating output (on by default; --no-validate to skip)...
+  Validation passed
+
 Output: fused.wasm (4885 bytes)
   Size reduction: 44.7%
+  Time: <TIME>
+
+Fusion complete!
 ```
 
+meld prints the inputs, validates the output, and reports its size.
+`<VERSION>` stands for the meld version and `<TIME>` for the measured
+duration; every other byte, sizes included, is what this release prints.
 `--pack-rebase` is sound only for components that address nothing above
-their last data segment; meld prints that condition on every run.
+their last data segment, and meld prints that condition on every run.
 
 ## Check that the output is reproducible
 
@@ -29,10 +47,14 @@ their last data segment; meld prints that condition on every run.
 timestamp from `SOURCE_DATE_EPOCH`, so the same inputs give the same bytes.
 Fuse twice and compare:
 
+<!-- snippet:fuse-reproducible command -->
 ```sh
 SOURCE_DATE_EPOCH=0 meld fuse consumer.comp.wasm provider.comp.wasm --memory shared --pack-rebase --reproducible -o a.wasm > /dev/null
 SOURCE_DATE_EPOCH=0 meld fuse consumer.comp.wasm provider.comp.wasm --memory shared --pack-rebase --reproducible -o b.wasm > /dev/null
 cmp a.wasm b.wasm
+```
+<!-- snippet:fuse-reproducible output -->
+```text
 ```
 
 `cmp` prints nothing and exits 0: the two files are identical.

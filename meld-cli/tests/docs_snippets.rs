@@ -8,6 +8,10 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "../examples/docs_inventory/inventory.rs"]
+mod inventory;
+use inventory::Part;
+
 fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
 }
@@ -132,21 +136,6 @@ fn every_snippet_runs_and_matches_its_expected_output() {
 }
 
 #[test]
-fn pages_show_snippets_verbatim() {
-    let page = std::fs::read_to_string(repo().join("docs/how-to/fuse-compact-reproducible.md"))
-        .expect("the fuse how-to page");
-    for id in ["fuse-pack-rebase", "fuse-reproducible"] {
-        let script =
-            std::fs::read_to_string(repo().join(format!("docs/snippets/{id}.cmd"))).unwrap();
-        let block = format!("```sh\n{}```", script);
-        assert!(
-            page.contains(&block),
-            "docs/how-to/fuse-compact-reproducible.md must show snippet `{id}` verbatim"
-        );
-    }
-}
-
-#[test]
 fn a_changed_output_fails_the_comparison() {
     // Negative control: one changed byte in the expected size must not
     // survive normalisation.
@@ -154,4 +143,117 @@ fn a_changed_output_fails_the_comparison() {
         std::fs::read_to_string(repo().join("docs/snippets/fuse-pack-rebase.out")).unwrap();
     let tampered = expected.replace("(4885 bytes)", "(4886 bytes)");
     assert_ne!(normalise(&tampered), normalise(&expected));
+}
+
+/// Every snippet marker on every page quotes its snippet exactly: the
+/// command block is the `.cmd` text, the output block the `.out` text, and
+/// each quoted snippet shows both parts (the site's exercise needs the
+/// expected output).
+#[test]
+fn pages_quote_snippets_exactly() {
+    let docs = repo().join("docs");
+    let pages = inventory::pages(&docs).expect("pages parse");
+    let known: Vec<String> = snippet_ids();
+    let mut quoted = std::collections::BTreeSet::new();
+    for page in &pages {
+        for q in &page.quotes {
+            assert!(
+                known.contains(&q.id),
+                "{}: marker names unknown snippet `{}`",
+                page.path,
+                q.id
+            );
+            let (ext, lang) = match q.part {
+                Part::Command => ("cmd", "sh"),
+                Part::Output => ("out", "text"),
+            };
+            assert_eq!(
+                q.lang, lang,
+                "{}: `{}` {ext} block language",
+                page.path, q.id
+            );
+            let file =
+                std::fs::read_to_string(docs.join(format!("snippets/{}.{ext}", q.id))).unwrap();
+            assert_eq!(
+                q.body.trim_end(),
+                file.trim_end(),
+                "{}: the {ext} block of `{}` differs from docs/snippets/{}.{ext}",
+                page.path,
+                q.id,
+                q.id
+            );
+            quoted.insert((q.id.clone(), q.part == Part::Command));
+        }
+        for id in page.quotes.iter().map(|q| &q.id) {
+            for part in [true, false] {
+                assert!(
+                    page.quotes
+                        .iter()
+                        .any(|q| &q.id == id && (q.part == Part::Command) == part),
+                    "{}: snippet `{id}` lacks its {} block",
+                    page.path,
+                    if part { "command" } else { "output" }
+                );
+            }
+        }
+    }
+    for id in &known {
+        assert!(
+            quoted.contains(&(id.clone(), true)),
+            "snippet `{id}` is quoted by no page under docs/{{tutorials,how-to,reference,explanation}}"
+        );
+    }
+}
+
+#[test]
+fn the_inventory_lists_each_page_its_anchors_and_snippets() {
+    let doc = inventory::inventory(&repo().join("docs"), "0.0.0-test").expect("inventory builds");
+    assert_eq!(doc["schema"], "docs-inventory.v1");
+    assert_eq!(doc["repo"], "meld");
+    let pages = doc["pages"].as_array().unwrap();
+    let page = pages
+        .iter()
+        .find(|p| p["id"] == "how-to/fuse-compact-reproducible")
+        .expect("the fuse how-to is listed");
+    assert_eq!(page["diataxis"], "how-to");
+    assert_eq!(page["path"], "docs/how-to/fuse-compact-reproducible.md");
+    assert_eq!(
+        page["anchors"],
+        serde_json::json!([
+            "pack-the-data-of-each-component",
+            "check-that-the-output-is-reproducible"
+        ])
+    );
+    assert_eq!(
+        page["snippets"],
+        serde_json::json!([
+            {"id": "fuse-pack-rebase", "evidence": "tested"},
+            {"id": "fuse-reproducible", "evidence": "tested"}
+        ])
+    );
+    let bytes = std::fs::read(repo().join("docs/how-to/fuse-compact-reproducible.md")).unwrap();
+    use sha2::Digest;
+    let want: String = sha2::Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(page["sha256"], want);
+}
+
+#[test]
+fn a_marker_without_its_block_or_a_changed_quote_is_refused() {
+    // Negative controls for the marker parser and the quote comparison.
+    assert!(inventory::quotes("<!-- snippet:x command -->\ntext\n").is_err());
+    assert!(inventory::quotes("<!-- snippet:x input -->\n```sh\na\n```\n").is_err());
+    assert!(inventory::quotes("<!-- snippet:x command -->\n```sh\na\n").is_err());
+    let page =
+        std::fs::read_to_string(repo().join("docs/how-to/fuse-compact-reproducible.md")).unwrap();
+    let tampered = page.replace("(4885 bytes)", "(4886 bytes)");
+    let q = inventory::quotes(&tampered).unwrap();
+    let out = q
+        .iter()
+        .find(|q| q.id == "fuse-pack-rebase" && q.part == Part::Output)
+        .unwrap();
+    let file = std::fs::read_to_string(repo().join("docs/snippets/fuse-pack-rebase.out")).unwrap();
+    assert_ne!(out.body.trim_end(), file.trim_end());
 }
