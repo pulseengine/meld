@@ -13,6 +13,10 @@ All notable changes to this project will be documented in this file.
 - A cross-encoding call that returns a string or list and passes a `list<string>` next to another list whose elements hold strings is refused at fuse time (#600). It used to fuse and hand the callee the second list's strings at the caller's addresses, in the caller's encoding: `f(a: list<string>, b: list<record { s: string, n: u32 }>) -> string` from utf16 to utf8 gave 986920292 where the unfused component gives 568732098, at exit 0 under `--memory multi`. The `list<string>` made the check pass for the whole call; it is now made for each param.
 - A cross-encoding call that also passes a string or list inside an `option`, `result` or `variant` param is refused at fuse time (#600). It used to fuse and hand the callee the caller's pointer: `f(s: string, o: option<string>)` from utf16 to utf8 gave 33555009 where the unfused component gives 37945921, and `f(o: option<string>) -> string` gave 1002 against 1069, both at exit 0 under `--memory multi`.
 
+### Added
+
+- `docs-inventory.json` for the site (#743 follow-up, docs-contribution): `cargo run -p meld-cli --example docs_inventory` lists every page under `docs/{tutorials,how-to,reference,explanation}/` with its title, Diátaxis type, `## ` anchors, sha256 and the tested snippets it quotes. Pages quote a snippet with `<!-- snippet:<id> command -->` and `<!-- snippet:<id> output -->` markers, and `docs_snippets` fails when a quoted block differs from `docs/snippets/<id>.cmd` or `.out`, or when a snippet lacks its output block. Attaching it to releases is a separate workflow change.
+
 ## [0.77.0] - 2026-12-10
 
 ### Security
@@ -31,7 +35,6 @@ All notable changes to this project will be documented in this file.
 
 - Under `--memory shared`, a call to a host-provided import that wit-component routed through its shim (a trampoline doing `call_indirect` on a constant table slot) becomes a direct call to the import when the slot provably cannot change, and the shim's `"0"` keep-alive export is dropped (#729). On the gust:hal 0.1.1 world, `log.write-bytes` (`list<u8>`) went through the shim; the fused `run` now calls the import directly.
 - A test that a single pure synchronous component (one memory, no imports, no async) fuses into a core module with one memory, no imports and its exports unchanged, the shape synth compiles (#749, zwinger-core). Measured by hand: synth 0.90.0 compiles the fused module for Cortex-M.
-- `docs-inventory.json` for the site (#743 follow-up, docs-contribution): `cargo run -p meld-cli --example docs_inventory` lists every page under `docs/{tutorials,how-to,reference,explanation}/` with its title, Diátaxis type, `## ` anchors, sha256 and the tested snippets it quotes. Pages quote a snippet with `<!-- snippet:<id> command -->` and `<!-- snippet:<id> output -->` markers, and `docs_snippets` fails when a quoted block differs from `docs/snippets/<id>.cmd` or `.out`, or when a snippet lacks its output block. Attaching it to releases is a separate workflow change.
 
 ### Changed
 
