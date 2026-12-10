@@ -3975,6 +3975,30 @@ fn build_nested_list_param_test_module(
     module.finish()
 }
 
+/// #517: push flat local `local` as an i32. A discriminant, pointer or length
+/// inside a variant payload shares its flat slot with the other cases, and the
+/// Canonical ABI's join makes the slot i64 when another case puts an i64 or
+/// f64 there. `lift_flat_variant` reads such a slot with `i32.wrap_i64`.
+/// `local_types` are the types of the function's first locals (its params); a
+/// local past their end is an i32 scratch local.
+pub(crate) fn emit_flat_i32_get(
+    body: &mut Function,
+    local: u32,
+    local_types: &[wasm_encoder::ValType],
+) {
+    body.instruction(&Instruction::LocalGet(local));
+    if flat_local_is_i64(local, local_types) {
+        body.instruction(&Instruction::I32WrapI64);
+    }
+}
+
+fn flat_local_is_i64(local: u32, local_types: &[wasm_encoder::ValType]) -> bool {
+    matches!(
+        local_types.get(local as usize),
+        Some(wasm_encoder::ValType::I64)
+    )
+}
+
 /// Emit a chain of `(disc == value)` checks for a [`ConditionalPointerPair`]'s
 /// guards on the **flat-local** path — every guard in `cond.outer_guards`
 /// followed by the pair's innermost discriminant. All checks are ANDed; the
@@ -3987,14 +4011,18 @@ fn build_nested_list_param_test_module(
 /// slot happens to read as the inner value — *even in arms where the payload
 /// type is something else entirely* — yielding an arbitrary cross-memory copy
 /// with attacker-controlled `(ptr, len)` (LS-P-10).
+///
+/// `local_types` are the types of the function's first locals (its params);
+/// see [`emit_flat_i32_get`]. Pass `&[]` when every slot is known to be i32.
 pub(crate) fn emit_conditional_guard_chain_flat(
     body: &mut Function,
     cond: &crate::resolver::ConditionalPointerPair,
     flat_base: u32,
+    local_types: &[wasm_encoder::ValType],
 ) {
     let mut emitted_any = false;
     for guard in &cond.outer_guards {
-        body.instruction(&Instruction::LocalGet(flat_base + guard.position));
+        emit_flat_i32_get(body, flat_base + guard.position, local_types);
         body.instruction(&Instruction::I32Const(guard.value as i32));
         body.instruction(&Instruction::I32Eq);
         if emitted_any {
@@ -4003,9 +4031,7 @@ pub(crate) fn emit_conditional_guard_chain_flat(
         emitted_any = true;
     }
     // Innermost (current-level) guard.
-    body.instruction(&Instruction::LocalGet(
-        flat_base + cond.discriminant_position,
-    ));
+    emit_flat_i32_get(body, flat_base + cond.discriminant_position, local_types);
     body.instruction(&Instruction::I32Const(cond.discriminant_value as i32));
     body.instruction(&Instruction::I32Eq);
     if emitted_any {
@@ -6505,7 +6531,17 @@ impl FactStyleGenerator {
             &site.requirements.flat_result_lifts,
             options.callee_memory,
             options.caller_memory != options.callee_memory,
-            options.caller_string_encoding,
+            // The param checks run on what the callee receives. A transcoding
+            // adapter has already decoded (and validated) each string in the
+            // caller's encoding and written it in the callee's, so a string
+            // inside a list element is checked in the callee's encoding.
+            // Checking the transcoded bytes in the caller's trapped on every
+            // non-ASCII string (#600, r1-list_string_utf8-latin1utf16_05).
+            if class == AdapterClass::Transcode {
+                options.callee_string_encoding
+            } else {
+                options.caller_string_encoding
+            },
             options.callee_string_encoding,
         )?;
 
@@ -7740,8 +7776,13 @@ impl FactStyleGenerator {
             0
         };
         let cond_param_scratch_base = param_count as u32 + copy_scratch_count;
+        // #517: two more, last in the block, shadow the (ptr, len) of a pair
+        // whose flat slots are i64 (a variant payload joined with a u64).
+        let cond_param_shadow_base = cond_param_scratch_base + 1 + 4 * cond_param_fixup_depth;
+        let flat_local_types: Vec<wasm_encoder::ValType> =
+            callee_type.map(|t| t.params.clone()).unwrap_or_default();
         let copy_scratch_count = if needs_conditional_copy {
-            copy_scratch_count + 1 + 4 * cond_param_fixup_depth
+            copy_scratch_count + 1 + 4 * cond_param_fixup_depth + 2
         } else {
             copy_scratch_count
         };
@@ -8003,6 +8044,9 @@ impl FactStyleGenerator {
                     options,
                     callee_realloc,
                     cond_param_scratch_base,
+                    cond_param_scratch_base + 1,
+                    cond_param_shadow_base,
+                    &flat_local_types,
                 );
             }
 
@@ -8028,6 +8072,9 @@ impl FactStyleGenerator {
                 options,
                 callee_realloc,
                 cond_param_scratch_base,
+                cond_param_scratch_base + 1,
+                cond_param_shadow_base,
+                &flat_local_types,
             );
 
             // Pass all args through (with modified ptr values)
@@ -8172,7 +8219,7 @@ impl FactStyleGenerator {
 
                     // if (all guards in chain hold) { allocate in caller,
                     // copy, replace ptr } — outer-guard ANDing per LS-P-10.
-                    emit_conditional_guard_chain_flat(&mut func, cond, result_save_base);
+                    emit_conditional_guard_chain_flat(&mut func, cond, result_save_base, &[]);
                     func.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
 
                     // Allocate in caller memory
@@ -8629,7 +8676,7 @@ impl FactStyleGenerator {
     fn generate_retptr_adapter(
         &self,
         site: &AdapterSite,
-        _merged: &MergedModule,
+        merged: &MergedModule,
         options: &AdapterOptions,
         target_func: u32,
         caller_type_idx: u32,
@@ -8769,6 +8816,12 @@ impl FactStyleGenerator {
         let params_area_scratch_base = caller_param_count as u32 + scratch_count;
         if uses_params_area {
             scratch_count += Self::params_area_copy_scratch_count(site);
+        }
+        // #517: last, so no index above shifts: the (ptr, len) shadow of a
+        // conditional param pair whose flat slots are i64.
+        let cond_shadow_base = caller_param_count as u32 + scratch_count;
+        if has_cond_param_pairs {
+            scratch_count += 2;
         }
 
         let local_decls = vec![(scratch_count, wasm_encoder::ValType::I32)];
@@ -8963,75 +9016,25 @@ impl FactStyleGenerator {
             .callee_realloc
             .filter(|_| has_cond_param_pairs && !uses_params_area)
         {
-            for cond in &site.requirements.conditional_pointer_pairs {
-                let ptr_local = cond.ptr_position;
-                let len_local = cond.ptr_position + 1;
-                let byte_mult = cond
-                    .copy_layout
-                    .unit_bytes(options.caller_string_encoding == StringEncoding::Utf16);
-                // Param-side (caller → callee) tagged latin1+utf16 string.
-                let is_compact_utf16 =
-                    options.caller_string_encoding == StringEncoding::Latin1 && byte_mult == 1;
-                let realloc_align = if is_compact_utf16
-                    || (options.caller_string_encoding == StringEncoding::Utf16 && byte_mult == 2)
-                {
-                    2
-                } else {
-                    1
-                };
-                // A non-string list asks for its element alignment (Canonical ABI).
-                let realloc_align = cond
-                    .copy_layout
-                    .list_element_align()
-                    .unwrap_or(realloc_align);
-
-                // Outer-guard AND-chain (LS-P-10) before firing the copy.
-                emit_conditional_guard_chain_flat(&mut func, cond, 0);
-                func.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
-
-                // Allocate in callee memory
-                emit_overflow_guard(&mut func, len_local, byte_mult);
-                emit_checked_realloc(
-                    &mut func,
-                    callee_realloc,
-                    cond_dest_ptr_local,
-                    realloc_align,
-                    |b| {
-                        emit_copy_byte_count(b, len_local, byte_mult, is_compact_utf16);
-                    },
-                );
-
-                // Copy from caller to callee memory
-                func.instruction(&Instruction::LocalGet(cond_dest_ptr_local));
-                func.instruction(&Instruction::LocalGet(ptr_local));
-                emit_copy_byte_count(&mut func, len_local, byte_mult, is_compact_utf16);
-                func.instruction(&Instruction::MemoryCopy {
-                    src_mem: options.caller_memory,
-                    dst_mem: options.callee_memory,
-                });
-
-                // #512: deep-copy the buffer's inner (ptr, len) pairs, e.g.
-                // the strings of an `option<list<string>>` param.
-                Self::emit_conditional_inner_fixup(
-                    &mut func,
-                    cond,
-                    ptr_local,           // src_base (caller's original)
-                    cond_dest_ptr_local, // dst_base (callee's copy)
-                    len_local,           // count
-                    options.caller_memory,
-                    options.callee_memory,
-                    callee_realloc,
-                    fixup_locals_base,
-                    // Param-side: governed by the caller's string encoding.
-                    options.caller_string_encoding,
-                );
-
-                // Replace ptr with callee's copy
-                func.instruction(&Instruction::LocalGet(cond_dest_ptr_local));
-                func.instruction(&Instruction::LocalSet(ptr_local));
-
-                func.instruction(&Instruction::End);
-            }
+            // The same emitter as the flat memory-copy adapter (it emitted the
+            // same instructions here, in a copy of the loop): guard chain
+            // (LS-P-10), realloc, copy, #512 inner fixup, pointer replaced.
+            // #517: it reads an i64-joined payload slot wrapped to i32.
+            let caller_param_types: Vec<wasm_encoder::ValType> = merged
+                .types
+                .get(caller_type_idx as usize)
+                .map(|t| t.params.clone())
+                .unwrap_or_default();
+            Self::emit_flat_conditional_param_copies(
+                &mut func,
+                site,
+                options,
+                callee_realloc,
+                cond_dest_ptr_local,
+                fixup_locals_base,
+                cond_shadow_base,
+                &caller_param_types,
+            );
         }
 
         // Push callee params (after all pointer remapping)
@@ -9482,25 +9485,45 @@ impl FactStyleGenerator {
         }
     }
 
-    /// Memory-copy adapter: copy every conditional (option/result/variant
-    /// payload) pointer pair among the FLAT params into callee memory,
-    /// replacing each param's pointer local in place when its guard chain
-    /// holds.
+    /// Memory-copy and return-area adapters: copy every conditional
+    /// (option/result/variant payload) pointer pair among the FLAT params
+    /// into callee memory, replacing each param's pointer local in place when
+    /// its guard chain holds.
     ///
-    /// `scratch_base` is a block of `1 + 4 * max_cond_fixup_depth` i32 locals
-    /// reserved for this copy alone: `+0` is the destination pointer, `+1..`
-    /// the inner-fixup levels (#512).
+    /// The scratch locals are i32 and reserved for this copy alone: one
+    /// destination pointer, `4 * max_cond_fixup_depth` for the inner-fixup
+    /// levels (#512), and two that shadow a pair in i64 slots (#517).
+    #[allow(clippy::too_many_arguments)]
     fn emit_flat_conditional_param_copies(
         func: &mut Function,
         site: &AdapterSite,
         options: &AdapterOptions,
         callee_realloc: u32,
-        scratch_base: u32,
+        // i32 scratch: the callee-side buffer pointer.
+        dest_ptr_local: u32,
+        // i32 scratch: 4 locals per nesting level of inner (ptr, len) fixup.
+        fixup_base: u32,
+        // #517: two adjacent i32 scratch locals, the (ptr, len) of a pair
+        // whose own flat slots are i64.
+        shadow_base: u32,
+        // Types of the adapter's params (the flat slots).
+        local_types: &[wasm_encoder::ValType],
     ) {
-        let dest_ptr_local = scratch_base;
         for cond in &site.requirements.conditional_pointer_pairs {
-            let ptr_local = cond.ptr_position;
-            let len_local = cond.ptr_position + 1;
+            // #517: a variant payload slot joined with an i64/f64 of another
+            // case is i64. The copy below is written for i32 locals, so such
+            // a pair is read into the shadow locals with `i32.wrap_i64` (as
+            // `lift_flat_variant` does), inside the guard, and the new pointer
+            // is written back zero-extended (as `lower_flat_variant` does).
+            let slot_ptr = cond.ptr_position;
+            let slot_len = cond.ptr_position + 1;
+            let ptr_is_i64 = flat_local_is_i64(slot_ptr, local_types);
+            let shadowed = ptr_is_i64 || flat_local_is_i64(slot_len, local_types);
+            let (ptr_local, len_local) = if shadowed {
+                (shadow_base, shadow_base + 1)
+            } else {
+                (slot_ptr, slot_len)
+            };
             let byte_mult = cond
                 .copy_layout
                 .unit_bytes(options.caller_string_encoding == StringEncoding::Utf16);
@@ -9525,8 +9548,15 @@ impl FactStyleGenerator {
             // — outer-guard ANDing matters for nested option/result/variant
             // payloads where reading only the inner disc byte could be
             // sampling unrelated payload bytes in another arm (LS-P-10).
-            emit_conditional_guard_chain_flat(func, cond, 0);
+            emit_conditional_guard_chain_flat(func, cond, 0, local_types);
             func.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
+
+            if shadowed {
+                emit_flat_i32_get(func, slot_ptr, local_types);
+                func.instruction(&Instruction::LocalSet(ptr_local));
+                emit_flat_i32_get(func, slot_len, local_types);
+                func.instruction(&Instruction::LocalSet(len_local));
+            }
 
             // Allocate: new_ptr = cabi_realloc(0, 0, align, <byte count>)
             emit_overflow_guard(func, len_local, byte_mult);
@@ -9553,13 +9583,16 @@ impl FactStyleGenerator {
                 options.caller_memory,
                 options.callee_memory,
                 callee_realloc,
-                scratch_base + 1,
+                fixup_base,
                 options.caller_string_encoding,
             );
 
             // Replace the original ptr with the new ptr in callee memory
             func.instruction(&Instruction::LocalGet(dest_ptr_local));
-            func.instruction(&Instruction::LocalSet(ptr_local));
+            if ptr_is_i64 {
+                func.instruction(&Instruction::I64ExtendI32U);
+            }
+            func.instruction(&Instruction::LocalSet(slot_ptr));
 
             func.instruction(&Instruction::End); // end if
         }
@@ -9780,17 +9813,19 @@ impl FactStyleGenerator {
 
             // Allocate inner data in dst memory: new_ptr = realloc(0, 0, align, <byte count>)
             emit_overflow_guard(func, inner_len, byte_mult);
-            emit_checked_realloc(
-                func,
-                realloc_func,
-                new_ptr,
+            // #514: a nested non-string list (the `list<u32>` of a
+            // `list<list<u32>>`) asks for its element's Canonical ABI
+            // alignment, as the top-level copy does. It asked for 1.
+            let inner_align = inner_layout.list_element_align().unwrap_or(
                 if inner_is_compact_utf16 || inner_utf16_string {
                     2
                 } else {
                     1
                 },
-                |b| emit_copy_byte_count(b, inner_len, byte_mult, inner_is_compact_utf16),
             );
+            emit_checked_realloc(func, realloc_func, new_ptr, inner_align, |b| {
+                emit_copy_byte_count(b, inner_len, byte_mult, inner_is_compact_utf16)
+            });
 
             // Copy data from src memory to dst memory
             // memory.copy dst_mem src_mem (new_ptr, inner_ptr, <byte count>)
@@ -9888,6 +9923,27 @@ impl FactStyleGenerator {
         .then_some(caller_type_idx)
     }
 
+    /// #602: the refusal for a call that spills its params to a params area
+    /// (more than 16 flat values) and needs a string converted between the
+    /// two components' encodings. No emitter copies the area and transcodes
+    /// within it.
+    fn spilled_params_transcode_refusal(
+        site: &AdapterSite,
+        options: &AdapterOptions,
+    ) -> crate::Error {
+        crate::Error::AdapterGeneration(format!(
+            "#602: the call to '{}' ({}) passes more than 16 flat parameters, so they travel \
+             in a params area in memory, and the two components use different string \
+             encodings ({:?} -> {:?}). meld has no transcoding adapter that copies a params \
+             area, so it can convert no string of this call, in a parameter or in the result. \
+             Refusing rather than handing the callee the caller's area.",
+            site.export_name,
+            site.import_module,
+            options.caller_string_encoding,
+            options.callee_string_encoding
+        ))
+    }
+
     /// #545: cross-encoding call whose result is one `string` / `list<T>`
     /// returned through the retptr convention. Composed from the emitters the
     /// async-lift adapters already use and test, so the sync path gets the
@@ -9933,6 +9989,15 @@ impl FactStyleGenerator {
             return refuse("the caller lowers more than one extra (retptr) parameter");
         }
         let r = &site.requirements;
+        // #602: with more than 16 flat params the caller lowers `(params_ptr,
+        // retptr)` and the callee lifts `(params_ptr)`, which passes the count
+        // check above. `pointer_pair_positions` still holds FLAT positions, so
+        // the copy step below took `(params_ptr, retptr)` for a string's
+        // `(ptr, len)`, and nothing copied the params area. Under multi memory
+        // the fused module trapped where the unfused one returns.
+        if r.params_area_byte_size.is_some() {
+            return Err(Self::spilled_params_transcode_refusal(site, options));
+        }
         let result_type = match r.result_wit_types.as_slice() {
             [
                 t @ (crate::parser::ComponentValType::String
@@ -9962,6 +10027,11 @@ impl FactStyleGenerator {
         // tell a string (transcoded) from a `list<u8>` (copied verbatim).
         if r.param_wit_types.len() < r.pointer_pair_positions.len() {
             return refuse("the WIT type of a (ptr, len) parameter is unknown");
+        }
+        // #600: the copy step skips conditional pairs. An `option<string>`
+        // param next to a string result reached the callee uncopied.
+        if let Some(why) = Self::copy_step_gap(site, options) {
+            return Err(Self::untranscoded_shape_refusal(site, options, why));
         }
         Self::guard_async_cross_encoding_strings(site)?;
 
@@ -10033,6 +10103,168 @@ impl FactStyleGenerator {
         Ok((caller_type_idx, body))
     }
 
+    /// #600: the refusal for a cross-encoding call in a shape no emitter
+    /// transcodes. `why` names the shape.
+    fn untranscoded_shape_refusal(
+        site: &AdapterSite,
+        options: &AdapterOptions,
+        why: &str,
+    ) -> crate::Error {
+        crate::Error::AdapterGeneration(format!(
+            "#600: the call to '{}' ({}) passes strings between components with different \
+             string encodings ({:?} -> {:?}), in a shape meld does not transcode: {why}. \
+             Refusing rather than handing the callee the caller's pointers.",
+            site.export_name,
+            site.import_module,
+            options.caller_string_encoding,
+            options.callee_string_encoding
+        ))
+    }
+
+    /// What [`Self::emit_param_copy_step`] does NOT copy, as a reason to
+    /// refuse, or `None` when the step covers every pointer the params carry.
+    ///
+    /// The step walks `pointer_pair_positions`, the UNCONDITIONAL `(ptr,
+    /// len)` pairs. It never looks at `conditional_pointer_pairs`, so a
+    /// string or list behind an option, result or variant discriminant would
+    /// reach the callee as the caller's pointer (#600: measured with
+    /// issue600-option-string-param-string-result, 1002 fused against 1069
+    /// unfused). It converts no resource handle inside a copied list either.
+    fn copy_step_gap(site: &AdapterSite, options: &AdapterOptions) -> Option<&'static str> {
+        let r = &site.requirements;
+        if !r.conditional_pointer_pairs.is_empty() {
+            return Some("a string or list sits inside an option, result or variant parameter");
+        }
+        if r.param_wit_types.len() != r.pointer_pair_positions.len()
+            || r.param_copy_layouts.len() != r.pointer_pair_positions.len()
+        {
+            return Some("the type of a (ptr, len) parameter is unknown");
+        }
+        if !options.inner_resource_fixups.is_empty() {
+            return Some("a list parameter holds resource handles");
+        }
+        // The copy step reads the resolver's encodings, not the utf8 default
+        // the route compared: with one side untraced (`None`: no canon lift or
+        // lower matched, which is not the same as an absent option, which the
+        // parser already reads as utf8) every string would be copied as it is.
+        if r.caller_encoding.is_none() || r.callee_encoding.is_none() {
+            return Some("the string encoding of one side of the call is unknown");
+        }
+        // Each pair on its own: a pointer inside a list element that the
+        // emitter's type walk does not find stays a caller pointer.
+        r.param_copy_layouts
+            .iter()
+            .zip(&r.param_wit_types)
+            .find_map(|(layout, ty)| Self::param_pair_copy_gap(Some(layout), Some(ty)))
+    }
+
+    /// #603: a cross-encoding call with flat results whose strings are not
+    /// the single `(ptr, len)` in params 0 and 1: a string behind another
+    /// field of a flat record, several strings, a `list<string>`.
+    ///
+    /// The flat emitters in [`Self::generate_transcoding_adapter`] read
+    /// params 0 and 1 whatever the signature. This adapter is the flat-result
+    /// twin of [`Self::generate_transcoding_retptr_adapter`]: the same
+    /// [`Self::emit_param_copy_step`] transcodes or copies every unconditional
+    /// pair at its own flat position, then the callee is called with the
+    /// rewritten locals and its flat results are returned (after post-return).
+    /// The same guard decides which nested shapes the step transcodes.
+    ///
+    /// Refused (#600): anything [`Self::copy_step_gap`] names, own<T> results,
+    /// and a call within one memory, which the copy step does not handle.
+    fn generate_transcoding_flat_adapter(
+        &self,
+        site: &AdapterSite,
+        merged: &MergedModule,
+        options: &AdapterOptions,
+        target_func: u32,
+        type_idx: u32,
+    ) -> Result<(u32, Function)> {
+        let refuse = |why: &str| Err(Self::untranscoded_shape_refusal(site, options, why));
+        let Some(func_type) = merged.types.get(type_idx as usize).cloned() else {
+            return refuse("the callee's core type is unknown");
+        };
+        if let Some(why) = Self::copy_step_gap(site, options) {
+            return refuse(why);
+        }
+        if !options.resource_new_calls.is_empty() {
+            return refuse("the call returns an owned resource");
+        }
+        if !site.crosses_memory
+            || options.caller_memory == options.callee_memory
+            || crate::merger::component_memory_index(merged, site.from_component)
+                != options.caller_memory
+            || crate::merger::component_memory_index(merged, site.to_component)
+                != options.callee_memory
+        {
+            return refuse(
+                "caller and callee share a memory, where only a single top-level string \
+                 parameter is transcoded",
+            );
+        }
+        if options.callee_realloc.is_none() {
+            return refuse("no callee realloc could be resolved (#515)");
+        }
+        // Nested shapes and directions the copy step would raw-copy.
+        Self::guard_async_cross_encoding_strings(site).map_err(|e| {
+            Self::untranscoded_shape_refusal(
+                site,
+                options,
+                &format!("the copy step does not transcode it ({e})"),
+            )
+        })?;
+
+        // Locals: params, then the copy step's block at the offsets the
+        // return-area twin uses (+0 new_ptr, +1..=+10 the nested per-element
+        // walk, 5 per depth and at most 2 deep, +12..=+17 the transcode
+        // loops), then one per result when post-return needs them saved.
+        let param_count = func_type.params.len();
+        let l_scratch = param_count as u32;
+        let transcode_base = l_scratch + 12;
+        let result_base = l_scratch + 18;
+        let mut local_decls = vec![(18u32, wasm_encoder::ValType::I32)];
+        let save_results = options.callee_post_return.is_some();
+        if save_results {
+            local_decls.extend(func_type.results.iter().map(|t| (1u32, *t)));
+        }
+        let mut body = Function::new(local_decls);
+
+        emit_resource_borrow_phase0(&mut body, &options.resource_rep_calls);
+
+        self.emit_param_copy_step(
+            &mut body,
+            site,
+            merged,
+            &func_type,
+            param_count,
+            param_count,
+            l_scratch,
+            transcode_base,
+            options.callee_realloc,
+        );
+
+        for i in 0..param_count {
+            body.instruction(&Instruction::LocalGet(i as u32));
+        }
+        body.instruction(&Instruction::Call(target_func));
+
+        if let Some(post_return) = options.callee_post_return {
+            let n = func_type.results.len() as u32;
+            for i in (0..n).rev() {
+                body.instruction(&Instruction::LocalSet(result_base + i));
+            }
+            for i in 0..n {
+                body.instruction(&Instruction::LocalGet(result_base + i));
+            }
+            body.instruction(&Instruction::Call(post_return));
+            for i in 0..n {
+                body.instruction(&Instruction::LocalGet(result_base + i));
+            }
+        }
+        body.instruction(&Instruction::End);
+        Ok((type_idx, body))
+    }
+
     /// Generate an adapter with string transcoding
     fn generate_transcoding_adapter(
         &self,
@@ -10089,25 +10321,36 @@ impl FactStyleGenerator {
         // too: the callee got the caller's pointers, with no error. Refuse
         // every shape the emitters do not transcode.
         let r = &site.requirements;
+        // #602: a spilled params area is one of those shapes. It is refused
+        // under its own issue, so the message says what is missing.
         if options.caller_string_encoding != options.callee_string_encoding
-            && !(r.params_area_byte_size.is_none()
-                && r.pointer_pair_positions.as_slice() == [0]
-                && matches!(
-                    r.param_wit_types.first(),
-                    Some(crate::parser::ComponentValType::String)
-                )
-                && !r.param_wit_types[1..].iter().any(wit_may_contain_string))
+            && r.params_area_byte_size.is_some()
         {
-            return Err(crate::Error::AdapterGeneration(format!(
-                "#600: the call to '{}' ({}) passes strings between components with \
-                 different string encodings ({:?} -> {:?}), in a shape meld does not \
-                 transcode: it transcodes a single top-level string parameter only. \
-                 Refusing rather than handing the callee the caller's pointers.",
-                site.export_name,
-                site.import_module,
-                options.caller_string_encoding,
-                options.callee_string_encoding
-            )));
+            return Err(Self::spilled_params_transcode_refusal(site, options));
+        }
+        // `param_wit_types` has one entry per UNCONDITIONAL (ptr, len) pair, so
+        // it cannot see a string behind an option, result or variant
+        // discriminant: `f(s: string, o: option<string>)` passed this test and
+        // `o` reached the callee as the caller's pointer and length (#600,
+        // found with issue600-string-and-option-string). Conditional pairs
+        // are checked on their own.
+        if options.caller_string_encoding != options.callee_string_encoding
+            && !(r.pointer_pair_positions.as_slice() == [0]
+                && r.conditional_pointer_pairs.is_empty()
+                && matches!(
+                    r.param_wit_types.as_slice(),
+                    [crate::parser::ComponentValType::String]
+                ))
+        {
+            // #603: every other shape goes to the copy-step adapter, which
+            // transcodes each unconditional pair where it sits, or refuses.
+            return self.generate_transcoding_flat_adapter(
+                site,
+                merged,
+                options,
+                target_func,
+                type_idx,
+            );
         }
 
         let func_type = merged.types.get(type_idx as usize);
@@ -14399,106 +14642,41 @@ impl FactStyleGenerator {
         let result_nested_string_ok = result_dir_is_implemented && result_inner_all_strings;
 
         let result_ok = result_top_level_ok || result_nested_string_ok;
-        // Every param that bears a byte-granular buffer must be TOP-LEVEL
-        // byte-granular (directly `Bulk{1}` or a bare position) — a nested
-        // (`list<string>`) param's inner string is still raw-copied by
-        // `emit_patch_nested_indirections`, so it stays fail-loud.
-        let all_param_strings_top_level = site
+        // #600: the decision is made PER PARAM, never across the collection.
+        // The predicate this replaces asked "does every param's element type
+        // yield only transcodable indirections" (`.all()`, vacuously true for
+        // a list whose element type `collect_indirections` cannot see into)
+        // and "does some param carry a nested string" (`.any()`). One
+        // `list<string>` param then vouched for every other list param, and
+        // `emit_param_nested_indirections` shallow-copied the others:
+        // `f(a: list<string>, b: list<record { s: string, n: u32 }>)` fused
+        // and handed the callee b's strings at the caller's addresses in the
+        // caller's encoding (issue600-list-string-and-list-record).
+        //
+        // [`Self::param_pair_copy_gap`] reads each pair's copy layout, which
+        // the resolver built from fully resolved types, against what the
+        // emitter will find in that pair's WIT type. A top-level string is
+        // transcoded in the six implemented directions (#272 inc 1/2/4a/4b);
+        // a list is allowed only when the emitter reaches every pointer its
+        // elements hold (#272 inc 5c, #286 5d).
+        let every_param_pair_is_copied = site
             .requirements
             .pointer_pair_positions
             .iter()
             .enumerate()
-            .all(|(i, _)| match site.requirements.param_copy_layouts.get(i) {
-                // Bare position (no recorded layout) → emitter treats it as a
-                // top-level byte-granular string (byte_mult falls back to 1).
-                None => true,
-                // Bears a byte-granular buffer ⇒ must be a TOP-LEVEL one (a
-                // direct `Bulk{1}`); a nested string (`list<string>`) is still
-                // raw-copied so it stays fail-loud.
-                Some(cl) if Self::layout_bears_byte_granular_buffer(cl) => {
-                    Self::layout_is_top_level_byte_granular(cl)
-                }
-                // Not a string at all (e.g. list<u32>): copied verbatim and
-                // encoding-independent — does not block the allow-through.
-                Some(_) => true,
+            .all(|(i, _)| {
+                Self::param_pair_copy_gap(
+                    site.requirements.param_copy_layouts.get(i),
+                    site.requirements.param_wit_types.get(i),
+                )
+                .is_none()
             });
 
-        // #272 inc 5c-a: a NESTED `list<string>` PARAM (one level of nesting) is
-        // now ALLOWED — but ONLY in the caller=Utf8 → callee=Utf16 direction (the
-        // single direction `emit_param_nested_indirections` transcodes; the
-        // same-encoding case never reaches here, it returns Ok early above) AND
-        // ONLY when every nested byte-granular indirection is a `string` (not a
-        // `list<u8>`). `emit_param_nested_indirections` transcodes exactly those
-        // inner strings; a nested `list<u8>` (is_string == false) in this
-        // direction would be DEEP-COPIED verbatim (correct — never transcoded),
-        // but the allow-set must equal the transcode-set, so we allow the nested
-        // case ONLY when ALL nested indirections are strings (a pure
-        // `list<string>` shape). Records / deeper / other-direction nested params
-        // stay fail-loud. Reads the SAME `collect_indirections` string-ness
-        // signal the emitter consults (via `param_wit_types`).
-        //
-        // #272 inc 5c-a (index-alignment fix): `param_wit_types` is now
-        // PER-POINTER-PAIR (one leaf WIT type per pointer pair, parallel to
-        // `param_copy_layouts`), so this whole-collection `.iter().all/any()`
-        // predicate and the emitter's `param_wit_types.get(pair_idx)` index the
-        // SAME space. A mixed `(u32, list<string>)` param list now yields
-        // `[list<string>]` (the u32 bears no pointer pair and is absent), so the
-        // guard's allow decision matches what the emitter actually transcodes —
-        // the previous per-top-level-param population let the guard allow a site
-        // the emitter then silently skipped. Each entry is a String or
-        // List/FixedSizeList leaf (never a scalar); a bare top-level `String`
-        // leaf hits the `_ => Vec::new()` arm and is handled by the top-level
-        // path, not this nested predicate.
-        let param_inner_all_strings = !site.requirements.param_wit_types.is_empty()
-            && site.requirements.param_wit_types.iter().all(|ty| {
-                let inner_indirections = match ty {
-                    crate::parser::ComponentValType::List(elem)
-                    | crate::parser::ComponentValType::FixedSizeList(elem, _) => {
-                        collect_indirections(elem, 0)
-                    }
-                    // A non-list pointer-pair leaf (a top-level `String`) has no
-                    // inner-element indirections to walk for the nested case; the
-                    // top-level path handles it.
-                    _ => Vec::new(),
-                };
-                // #286 5d: a leaf is transcodable iff `string` OR `list<string>`
-                // (depth-2 — `emit_param_nested_indirections` recurses one level);
-                // a nested `list<u8>` or deeper-than-2 nesting stays fail-loud.
-                // Same direction-agnostic decision as the result guard.
-                inner_indirections
-                    .iter()
-                    .all(indirection_transcodable_depth2)
-            })
-            // At least one param must actually carry a nested string for this
-            // predicate to widen the allow-set (a pure `list<u32>` has no inner
-            // indirections — `all` is vacuously true — but is encoding-independent
-            // and must not be mistaken for a nested string).
-            && site.requirements.param_wit_types.iter().any(|ty| match ty {
-                crate::parser::ComponentValType::List(elem)
-                | crate::parser::ComponentValType::FixedSizeList(elem, _) => {
-                    let inner = collect_indirections(elem, 0);
-                    !inner.is_empty() && inner.iter().all(indirection_transcodable_depth2)
-                }
-                _ => false,
-            });
-        // #272 inc 5c-b: the nested `list<string>` PARAM is now ALLOWED in ALL
-        // SIX param directions (`direction_is_implemented`) — inc 5c-a shipped
-        // only caller=Utf8 → callee=Utf16; inc 5c-b adds the other five
-        // (utf16→utf8, the two latin1-SOURCE and the two dest-latin1 directions),
-        // exactly as inc 5b completed the result side.
-        // `emit_param_nested_indirections` transcodes the inner strings for
-        // exactly these six directions, so the allow-set ≡ the emitter's
-        // nested-param transcode triggers. A nested `list<u8>` (is_string ==
-        // false) is deep-copied (never transcoded) in every direction; deeper
-        // list nesting and records-with-non-string still fail loud.
-        let param_nested_string_ok = direction_is_implemented && param_inner_all_strings;
-
-        // Params allowed iff there is no byte-granular param OR (every one is
-        // top-level OR the nested list<string> case is the implemented one) AND
-        // the caller→callee direction is implemented (utf8↔utf16 etc.).
-        let param_ok = !param_has_string
-            || (direction_is_implemented && all_param_strings_top_level)
-            || param_nested_string_ok;
+        // Params allowed iff every pair is one the copy step copies whole AND,
+        // when a pair carries a string, the caller→callee direction is one of
+        // the six implemented (utf8↔utf16 etc.).
+        let param_ok =
+            every_param_pair_is_copied && (!param_has_string || direction_is_implemented);
 
         if param_ok && result_ok {
             return Ok(());
@@ -14562,6 +14740,111 @@ impl FactStyleGenerator {
                         .any(|ip| Self::layout_bears_byte_granular_buffer(&ip.copy_layout))
             }
         }
+    }
+
+    /// #600: what [`Self::emit_param_copy_step`] would leave uncopied in ONE
+    /// `(ptr, len)` param, as a reason to refuse, or `None` when it copies
+    /// the pair whole.
+    ///
+    /// `layout` is the pair's copy layout. The resolver builds it from fully
+    /// resolved types, so its `inner_pointers` name every pointer a list
+    /// element holds, also behind a named record, a tuple, an inner list or
+    /// an option. `ty` is the pair's WIT type as the copy step sees it:
+    /// [`emit_param_nested_indirections`] finds inner pointers with
+    /// [`collect_indirections`], which does not follow a `Type(idx)`
+    /// reference and skips option, result and variant payloads. Where the two
+    /// disagree the emitter copies the element array and leaves a pointer
+    /// into the caller's memory, in the caller's encoding.
+    ///
+    /// A pair with no layout is read as a top-level string by the emitter
+    /// and is not a gap here.
+    fn param_pair_copy_gap(
+        layout: Option<&crate::resolver::CopyLayout>,
+        ty: Option<&crate::parser::ComponentValType>,
+    ) -> Option<&'static str> {
+        use crate::parser::ComponentValType as CVT;
+        use crate::resolver::CopyLayout;
+        let Some(CopyLayout::Elements {
+            element_size,
+            inner_pointers,
+            ..
+        }) = layout
+        else {
+            // A bare pair or a `Bulk`: one buffer, no pointers inside it.
+            return None;
+        };
+        if inner_pointers.is_empty() {
+            // The async guard has always refused a one-byte `Elements` next
+            // to a cross-encoding string (it cannot tell it from text).
+            return (*element_size == 1).then_some("a list parameter has one-byte elements");
+        }
+        let Some(CVT::List(elem) | CVT::FixedSizeList(elem, _)) = ty else {
+            return Some("the element type of a list parameter is unknown");
+        };
+        if !Self::nested_copy_reaches_every_pointer(layout.unwrap(), elem, 0) {
+            return Some(
+                "a list parameter's elements hold a string or list that the copy step does \
+                 not reach (inside a named record, a tuple, an option, result or variant, or \
+                 a nested list)",
+            );
+        }
+        // Allow-set = transcode-set (#272 inc 5c, #286 5d): every pointer in an
+        // element must be a string or a list of strings. An inner `list<u8>`
+        // or `list<u32>` stays refused, as it was before this was per param.
+        if !collect_indirections(elem, 0)
+            .iter()
+            .all(indirection_transcodable_depth2)
+        {
+            return Some("a list parameter's elements hold a list that is not a list of strings");
+        }
+        None
+    }
+
+    /// Does [`emit_param_nested_indirections`], walking elements of type
+    /// `elem`, copy every pointer that `layout` says such an element holds?
+    ///
+    /// It copies the pointers [`collect_indirections`] returns: a string
+    /// (transcoded), a list whose elements hold no pointers (copied), and one
+    /// level down a list whose elements hold only strings. `depth` is 0 for
+    /// the elements of a top-level list param and 1 for the elements of a
+    /// list inside them, where the emitter no longer recurses.
+    fn nested_copy_reaches_every_pointer(
+        layout: &crate::resolver::CopyLayout,
+        elem: &crate::parser::ComponentValType,
+        depth: u32,
+    ) -> bool {
+        let found = collect_indirections(elem, 0);
+        let inner_pointers = match layout {
+            // No pointers inside the buffer, whatever the type says.
+            crate::resolver::CopyLayout::Bulk { .. } => return true,
+            crate::resolver::CopyLayout::Elements { inner_pointers, .. } => inner_pointers,
+        };
+        if found.len() != inner_pointers.len() {
+            return false;
+        }
+        let mut by_offset: Vec<&crate::resolver::InnerPointer> = inner_pointers.iter().collect();
+        by_offset.sort_by_key(|ip| ip.byte_offset);
+        found.iter().zip(by_offset).all(|(ind, ip)| {
+            // A guarded pointer sits behind a discriminant the emitter never
+            // reads.
+            if !ip.guards.is_empty() || ip.byte_offset != ind.offset {
+                return false;
+            }
+            match &ind.kind {
+                IndirectionKind::String => {
+                    matches!(ip.copy_layout, crate::resolver::CopyLayout::Bulk { .. })
+                }
+                IndirectionKind::List { elem: inner } => {
+                    let sub = collect_indirections(inner, 0);
+                    (sub.is_empty() || (depth == 0 && sub.iter().all(|s| s.is_string())))
+                        && Self::nested_copy_reaches_every_pointer(
+                            &ip.copy_layout,
+                            inner,
+                            depth + 1,
+                        )
+                }
+            }
+        })
     }
 }
 
@@ -19212,6 +19495,61 @@ mod tests {
             FactStyleGenerator::guard_async_cross_encoding_strings(&site).is_err(),
             "#286 5d: a depth-2 list<list<u8>> param must stay FAIL-LOUD"
         );
+    }
+
+    /// #600 guard (NEGATIVE, param, decided per param): a `list<string>`
+    /// param next to a list whose elements hold a string the emitter's type
+    /// walk does not find. The layout, built from resolved types, says each
+    /// element of the second list holds a pointer; `collect_indirections`
+    /// finds none behind a `Type(idx)` element (a named record, a tuple, an
+    /// inner list) or inside an option. The first list used to vouch for the
+    /// second, on the async path and on both sync copy-step adapters.
+    #[test]
+    fn issue600_a_list_string_param_does_not_vouch_for_the_list_next_to_it() {
+        use crate::parser::{CanonStringEncoding, ComponentValType};
+        for (what, second) in [
+            ("list<Type(idx)>", ComponentValType::Type(7)),
+            (
+                "list<option<string>>",
+                ComponentValType::Option(Box::new(ComponentValType::String)),
+            ),
+        ] {
+            let (_merged, mut site) = xenc_list_string_param_merged_and_site(
+                CanonStringEncoding::Utf16,
+                CanonStringEncoding::Utf8,
+            );
+            FactStyleGenerator::guard_async_cross_encoding_strings(&site)
+                .expect("control: the list<string> param alone is allowed");
+            let layout = site.requirements.param_copy_layouts[0].clone();
+            site.requirements.pointer_pair_positions = vec![0, 2];
+            site.requirements.param_copy_layouts.push(layout);
+            site.requirements
+                .param_wit_types
+                .push(ComponentValType::List(Box::new(second)));
+            FactStyleGenerator::guard_async_cross_encoding_strings(&site).expect_err(what);
+            assert!(
+                FactStyleGenerator::copy_step_gap(&site, &AdapterOptions::default()).is_some(),
+                "{what}: the sync copy-step adapters must refuse it too"
+            );
+        }
+    }
+
+    /// The route into the copy-step adapters compares encodings that default
+    /// to utf8 when the resolver found no canonical options for one side. The
+    /// emitters read the undefaulted ones and would copy every string as it
+    /// is, so a call with one side unknown is refused.
+    #[test]
+    fn issue600_a_call_with_one_unknown_string_encoding_is_refused() {
+        use crate::parser::CanonStringEncoding;
+        let (_merged, mut site) = xenc_list_string_param_merged_and_site(
+            CanonStringEncoding::Utf16,
+            CanonStringEncoding::Utf8,
+        );
+        let options = AdapterOptions::default();
+        assert_eq!(FactStyleGenerator::copy_step_gap(&site, &options), None);
+        site.requirements.caller_encoding = None;
+        let why = FactStyleGenerator::copy_step_gap(&site, &options).expect("refused");
+        assert!(why.contains("encoding"), "{why}");
     }
 
     /// #286 5d guard (NEGATIVE, param — depth bound): a DEPTH-3

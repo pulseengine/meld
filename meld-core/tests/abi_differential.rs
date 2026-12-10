@@ -550,16 +550,38 @@ fn a_bad_flat_discriminant_traps_after_fusion() {
 fn cross_encoding_shapes_the_flat_transcoder_cannot_handle_are_refused() {
     // Each of these fused at exit 0 and handed the callee the caller's
     // pointers (#600, #603). A refusal is loud; a wrong answer was not.
-    for name in [
-        "issue600-list-string",
-        "issue600-list-option-string-utf8-to-utf16",
-        "issue603-record-string-id64",
+    // SR-173: under multi memory the copy-step adapter now transcodes the
+    // first and the third, which must then equal the unfused run. A string
+    // inside an option, and every shape under shared memory, is still refused.
+    for (name, multi_fuses) in [
+        ("issue600-list-string", true),
+        ("issue600-list-option-string-utf8-to-utf16", false),
+        ("issue603-record-string-id64", true),
+        ("issue600-string-and-option-string", false),
+        ("issue600-option-string-param-string-result", false),
     ] {
         let bytes = wat::parse_file(dir().join(format!("{name}.wat"))).unwrap();
+        let Run::Ok(want) = run_unfused(&bytes) else {
+            panic!("{name}: unfused reference did not return a value");
+        };
         for (label, strategy) in STRATEGIES {
             match run_fused(&bytes, strategy) {
-                Err(msg) => assert!(msg.contains("#600"), "{name} {label}: {msg}"),
-                Ok(_) => panic!("{name} {label}: fused instead of refusing"),
+                // The return-area adapter refuses a shared-memory call under
+                // #545 before it looks at the shape.
+                Err(msg) => {
+                    assert!(
+                        !(multi_fuses && label == "multi"),
+                        "{name} {label}: refused: {msg}"
+                    );
+                    assert!(
+                        msg.contains("#600") || msg.contains("#545"),
+                        "{name} {label}: {msg}"
+                    );
+                }
+                Ok(Run::Ok(got)) if multi_fuses && label == "multi" => {
+                    assert_eq!(got, want, "{name} {label}")
+                }
+                Ok(got) => panic!("{name} {label}: fused instead of refusing: {got:?}"),
             }
         }
     }

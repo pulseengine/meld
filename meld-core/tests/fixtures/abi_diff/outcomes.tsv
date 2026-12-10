@@ -1,5 +1,15 @@
 # Canonical ABI differential outcomes (tests/abi_differential.rs).
 # fixture	strategy	outcome	reason	note. reason is - unless refused (SR-135). Regenerate with MELD_BLESS=1.
+issue514-list-list-u32-realloc-align	multi	match	-	#514: nested list<u32> buffers ask realloc for alignment 4
+issue514-list-list-u32-realloc-align	shared	match	-	#514: nested list<u32> buffers ask realloc for alignment 4
+issue517-string-then-variant-i64-join	multi	match	-	#517: an i64-joined variant payload slot is read wrapped to i32
+issue517-string-then-variant-i64-join	shared	match	-	#517: an i64-joined variant payload slot is read wrapped to i32
+issue517-variant-i64-join-list-string	multi	match	-	#517: an i64-joined variant payload slot is read wrapped to i32
+issue517-variant-i64-join-list-string	shared	match	-	#517: an i64-joined variant payload slot is read wrapped to i32
+issue517-variant-i64-join-option-string	multi	match	-	#517: an i64-joined variant payload slot is read wrapped to i32
+issue517-variant-i64-join-option-string	shared	match	-	#517: an i64-joined variant payload slot is read wrapped to i32
+issue517-variant-i64-join-retptr	multi	match	-	#517: an i64-joined variant payload slot is read wrapped to i32
+issue517-variant-i64-join-retptr	shared	match	-	#517: an i64-joined variant payload slot is read wrapped to i32
 issue586-enum257-bad-discriminant	multi	match-trap	-	#586: case index checked
 issue586-enum257-bad-discriminant	shared	match-trap	-	#586: case index checked
 issue586-enum257-valid-control	multi	match	-
@@ -40,19 +50,49 @@ issue599-u8_300	multi	match	-
 issue599-u8_300	shared	match	-
 issue600-list-option-string-utf8-to-utf16	multi	refused	AdapterGeneration #600	#600: refused (no per-element transcoding yet), was wrong
 issue600-list-option-string-utf8-to-utf16	shared	refused	AdapterGeneration #600	#600: refused (no per-element transcoding yet), was wrong
-issue600-list-string	multi	refused	AdapterGeneration #600	#600: refused (no per-element transcoding yet), was wrong
+issue600-list-record-string-u32	multi	refused	AdapterGeneration #600	#600
+issue600-list-record-string-u32	shared	refused	AdapterGeneration #600	#600
+issue600-list-string	multi	match	-	#600: transcoded per element under multi (SR-173), was refused
 issue600-list-string	shared	refused	AdapterGeneration #600	#600: refused (no per-element transcoding yet), was wrong
+issue600-list-string-and-list-list-string	multi	refused	AdapterGeneration #600	#600: a list<string> param vouched for the list next to it; was wrong before the guard was per param (863060580, unfused 2094449191), refused on c472fb2
+issue600-list-string-and-list-list-string	shared	refused	AdapterGeneration #600	#600
+issue600-list-string-and-list-list-string-string-result	multi	refused	AdapterGeneration #600	#600: a list<string> param vouched for the list next to it in the return-area adapter; was wrong on c472fb2 (863060580, unfused 2094449191)
+issue600-list-string-and-list-list-string-string-result	shared	refused	AdapterGeneration #545	#600
+issue600-list-string-and-list-option-string	multi	refused	AdapterGeneration #600	#600: a list<string> param vouched for the list next to it; was wrong before the guard was per param (863120131, unfused 572535525), refused on c472fb2
+issue600-list-string-and-list-option-string	shared	refused	AdapterGeneration #600	#600
+issue600-list-string-and-list-option-string-string-result	multi	refused	AdapterGeneration #600	#600: a list<string> param vouched for the list next to it in the return-area adapter; was wrong on c472fb2 (863120131, unfused 572535525)
+issue600-list-string-and-list-option-string-string-result	shared	refused	AdapterGeneration #545	#600
+issue600-list-string-and-list-record	multi	refused	AdapterGeneration #600	#600: a list<string> param vouched for the list next to it; was wrong before the guard was per param (986920292, unfused 568732098), refused on c472fb2
+issue600-list-string-and-list-record	shared	refused	AdapterGeneration #600	#600
+issue600-list-string-and-list-record-string-result	multi	refused	AdapterGeneration #600	#600: a list<string> param vouched for the list next to it in the return-area adapter; was wrong on c472fb2 (986920292, unfused 568732098)
+issue600-list-string-and-list-record-string-result	shared	refused	AdapterGeneration #545	#600
+issue600-option-string-param-string-result	multi	refused	AdapterGeneration #600	#600: an option<string> param was not copied by the return-area transcoding adapter; was wrong (1002, unfused 1069)
+issue600-option-string-param-string-result	shared	refused	AdapterGeneration #545	#600
+issue600-string-and-option-string	multi	refused	AdapterGeneration #600	#600: the option<string> behind a transcoded string was forwarded raw; was wrong (33555009, unfused 37945921)
+issue600-string-and-option-string	shared	refused	AdapterGeneration #600	#600
 issue601-compact	multi	match	-
 issue601-compact	shared	match	-
-issue602-params-ptr-utf16-utf8	multi	refused	AdapterGeneration #600	#602
-issue602-params-ptr-utf16-utf8	shared	refused	AdapterGeneration #600	#602
-issue602-params-ptr-utf8-utf16	multi	refused	AdapterGeneration #600	#602
-issue602-params-ptr-utf8-utf16	shared	refused	AdapterGeneration #600	#602
+issue602-params-ptr-utf16-utf8	multi	refused	AdapterGeneration #602	#602
+issue602-params-ptr-utf16-utf8	shared	refused	AdapterGeneration #602	#602
+issue602-params-ptr-utf8-utf16	multi	refused	AdapterGeneration #602	#602
+issue602-params-ptr-utf8-utf16	shared	refused	AdapterGeneration #602	#602
 issue602-params-ptr-utf8-utf8-control	multi	match	-
 issue602-params-ptr-utf8-utf8-control	shared	match	-
-issue603-record-string	multi	refused	AdapterGeneration #600	#603
+issue603-record-list-latin1utf16-to-utf16	multi	match	-	#603: transcoded from its own flat slots (SR-173)
+issue603-record-list-latin1utf16-to-utf16	shared	refused	AdapterGeneration #600
+issue603-record-list-latin1utf16-to-utf8	multi	match	-	#603: transcoded from its own flat slots (SR-173)
+issue603-record-list-latin1utf16-to-utf8	shared	refused	AdapterGeneration #600
+issue603-record-list-utf16-to-latin1utf16	multi	match	-	#603: transcoded from its own flat slots (SR-173)
+issue603-record-list-utf16-to-latin1utf16	shared	refused	AdapterGeneration #600
+issue603-record-list-utf16-to-utf8	multi	match	-	#603: transcoded from its own flat slots (SR-173)
+issue603-record-list-utf16-to-utf8	shared	refused	AdapterGeneration #600
+issue603-record-list-utf8-to-latin1utf16	multi	match	-	#603: transcoded from its own flat slots (SR-173)
+issue603-record-list-utf8-to-latin1utf16	shared	refused	AdapterGeneration #600
+issue603-record-list-utf8-to-utf16	multi	match	-	#603: transcoded from its own flat slots (SR-173)
+issue603-record-list-utf8-to-utf16	shared	refused	AdapterGeneration #600
+issue603-record-string	multi	match	-	#603: transcoded from its own flat slots (SR-173)
 issue603-record-string	shared	refused	AdapterGeneration #600	#603
-issue603-record-string-id64	multi	refused	AdapterGeneration #600	#603
+issue603-record-string-id64	multi	match	-	#603: transcoded from its own flat slots (SR-173)
 issue603-record-string-id64	shared	refused	AdapterGeneration #600	#603
 issue603-record-string-same-encoding-control	multi	match	-
 issue603-record-string-same-encoding-control	shared	match	-
@@ -138,35 +178,35 @@ r1-list_string_latin1utf16-latin1utf16_06	multi	refused	AdapterGeneration #582
 r1-list_string_latin1utf16-latin1utf16_06	shared	refused	AdapterGeneration #582
 r1-list_string_latin1utf16-latin1utf16_07	multi	refused	AdapterGeneration #582
 r1-list_string_latin1utf16-latin1utf16_07	shared	refused	AdapterGeneration #582
-r1-list_string_latin1utf16-utf8_00	multi	refused	AdapterGeneration #600
-r1-list_string_latin1utf16-utf8_00	shared	refused	AdapterGeneration #600
+r1-list_string_latin1utf16-utf8_00	multi	refused	AdapterGeneration #602
+r1-list_string_latin1utf16-utf8_00	shared	refused	AdapterGeneration #602
 r1-list_string_latin1utf16-utf8_01	multi	refused	AdapterGeneration #545
 r1-list_string_latin1utf16-utf8_01	shared	refused	AdapterGeneration #545
 r1-list_string_latin1utf16-utf8_02	multi	refused	AdapterGeneration #545
 r1-list_string_latin1utf16-utf8_02	shared	refused	AdapterGeneration #545
-r1-list_string_latin1utf16-utf8_03	multi	refused	AdapterGeneration #600
+r1-list_string_latin1utf16-utf8_03	multi	match	-
 r1-list_string_latin1utf16-utf8_03	shared	refused	AdapterGeneration #600
 r1-list_string_latin1utf16-utf8_04	multi	refused	AdapterGeneration #545
 r1-list_string_latin1utf16-utf8_04	shared	refused	AdapterGeneration #545
-r1-list_string_latin1utf16-utf8_06	multi	refused	AdapterGeneration #600
+r1-list_string_latin1utf16-utf8_06	multi	match	-
 r1-list_string_latin1utf16-utf8_06	shared	refused	AdapterGeneration #600
 r1-list_string_latin1utf16-utf8_07	multi	refused	AdapterGeneration #545
 r1-list_string_latin1utf16-utf8_07	shared	refused	AdapterGeneration #545
-r1-list_string_utf16-latin1utf16_00	multi	refused	AdapterGeneration #545
-r1-list_string_utf16-latin1utf16_00	shared	refused	AdapterGeneration #545
-r1-list_string_utf16-latin1utf16_01	multi	refused	AdapterGeneration #600
-r1-list_string_utf16-latin1utf16_01	shared	refused	AdapterGeneration #600
+r1-list_string_utf16-latin1utf16_00	multi	refused	AdapterGeneration #602
+r1-list_string_utf16-latin1utf16_00	shared	refused	AdapterGeneration #602
+r1-list_string_utf16-latin1utf16_01	multi	refused	AdapterGeneration #602
+r1-list_string_utf16-latin1utf16_01	shared	refused	AdapterGeneration #602
 r1-list_string_utf16-latin1utf16_02	multi	refused	AdapterGeneration #545
 r1-list_string_utf16-latin1utf16_02	shared	refused	AdapterGeneration #545
 r1-list_string_utf16-latin1utf16_03	multi	refused	AdapterGeneration #545
 r1-list_string_utf16-latin1utf16_03	shared	refused	AdapterGeneration #545
-r1-list_string_utf16-latin1utf16_04	multi	refused	AdapterGeneration #600
-r1-list_string_utf16-latin1utf16_04	shared	refused	AdapterGeneration #600
+r1-list_string_utf16-latin1utf16_04	multi	refused	AdapterGeneration #602
+r1-list_string_utf16-latin1utf16_04	shared	refused	AdapterGeneration #602
 r1-list_string_utf16-latin1utf16_05	multi	refused	AdapterGeneration #545
 r1-list_string_utf16-latin1utf16_05	shared	refused	AdapterGeneration #545
 r1-list_string_utf16-latin1utf16_06	multi	refused	AdapterGeneration #545
 r1-list_string_utf16-latin1utf16_06	shared	refused	AdapterGeneration #545
-r1-list_string_utf16-latin1utf16_07	multi	refused	AdapterGeneration #600
+r1-list_string_utf16-latin1utf16_07	multi	match-trap	-
 r1-list_string_utf16-latin1utf16_07	shared	refused	AdapterGeneration #600
 r1-list_string_utf16-utf16_00	multi	refused	AdapterGeneration
 r1-list_string_utf16-utf16_00	shared	refused	AdapterGeneration
@@ -186,44 +226,44 @@ r1-list_string_utf16-utf16_07	multi	match	-
 r1-list_string_utf16-utf16_07	shared	match	-
 r1-list_string_utf16-utf8_00	multi	refused	AdapterGeneration #545
 r1-list_string_utf16-utf8_00	shared	refused	AdapterGeneration #545
-r1-list_string_utf16-utf8_01	multi	refused	AdapterGeneration #600
+r1-list_string_utf16-utf8_01	multi	match	-
 r1-list_string_utf16-utf8_01	shared	refused	AdapterGeneration #600
 r1-list_string_utf16-utf8_02	multi	refused	AdapterGeneration #545
 r1-list_string_utf16-utf8_02	shared	refused	AdapterGeneration #545
-r1-list_string_utf16-utf8_03	multi	refused	AdapterGeneration #545
-r1-list_string_utf16-utf8_03	shared	refused	AdapterGeneration #545
-r1-list_string_utf16-utf8_04	multi	refused	AdapterGeneration #600
+r1-list_string_utf16-utf8_03	multi	refused	AdapterGeneration #602
+r1-list_string_utf16-utf8_03	shared	refused	AdapterGeneration #602
+r1-list_string_utf16-utf8_04	multi	match	-
 r1-list_string_utf16-utf8_04	shared	refused	AdapterGeneration #600
 r1-list_string_utf16-utf8_05	multi	refused	AdapterGeneration #545
 r1-list_string_utf16-utf8_05	shared	refused	AdapterGeneration #545
-r1-list_string_utf16-utf8_07	multi	refused	AdapterGeneration #600
-r1-list_string_utf16-utf8_07	shared	refused	AdapterGeneration #600
+r1-list_string_utf16-utf8_07	multi	refused	AdapterGeneration #602
+r1-list_string_utf16-utf8_07	shared	refused	AdapterGeneration #602
 r1-list_string_utf8-latin1utf16_00	multi	refused	AdapterGeneration #545
 r1-list_string_utf8-latin1utf16_00	shared	refused	AdapterGeneration #545
 r1-list_string_utf8-latin1utf16_01	multi	refused	AdapterGeneration #545
 r1-list_string_utf8-latin1utf16_01	shared	refused	AdapterGeneration #545
-r1-list_string_utf8-latin1utf16_02	multi	refused	AdapterGeneration #600
-r1-list_string_utf8-latin1utf16_02	shared	refused	AdapterGeneration #600
+r1-list_string_utf8-latin1utf16_02	multi	refused	AdapterGeneration #602
+r1-list_string_utf8-latin1utf16_02	shared	refused	AdapterGeneration #602
 r1-list_string_utf8-latin1utf16_03	multi	refused	AdapterGeneration #545
 r1-list_string_utf8-latin1utf16_03	shared	refused	AdapterGeneration #545
 r1-list_string_utf8-latin1utf16_04	multi	refused	AdapterGeneration #545
 r1-list_string_utf8-latin1utf16_04	shared	refused	AdapterGeneration #545
-r1-list_string_utf8-latin1utf16_05	multi	refused	AdapterGeneration #600
+r1-list_string_utf8-latin1utf16_05	multi	match	-
 r1-list_string_utf8-latin1utf16_05	shared	refused	AdapterGeneration #600
 r1-list_string_utf8-latin1utf16_06	multi	refused	AdapterGeneration #545
 r1-list_string_utf8-latin1utf16_06	shared	refused	AdapterGeneration #545
-r1-list_string_utf8-latin1utf16_07	multi	refused	AdapterGeneration #545
-r1-list_string_utf8-latin1utf16_07	shared	refused	AdapterGeneration #545
+r1-list_string_utf8-latin1utf16_07	multi	refused	AdapterGeneration #602
+r1-list_string_utf8-latin1utf16_07	shared	refused	AdapterGeneration #602
 r1-list_string_utf8-utf16_00	multi	refused	AdapterGeneration #545
 r1-list_string_utf8-utf16_00	shared	refused	AdapterGeneration #545
-r1-list_string_utf8-utf16_01	multi	refused	AdapterGeneration #545
-r1-list_string_utf8-utf16_01	shared	refused	AdapterGeneration #545
-r1-list_string_utf8-utf16_02	multi	refused	AdapterGeneration #600
+r1-list_string_utf8-utf16_01	multi	refused	AdapterGeneration #602
+r1-list_string_utf8-utf16_01	shared	refused	AdapterGeneration #602
+r1-list_string_utf8-utf16_02	multi	match-trap	-
 r1-list_string_utf8-utf16_02	shared	refused	AdapterGeneration #600
 r1-list_string_utf8-utf16_03	multi	refused	AdapterGeneration #545
 r1-list_string_utf8-utf16_03	shared	refused	AdapterGeneration #545
-r1-list_string_utf8-utf16_05	multi	refused	AdapterGeneration #600
-r1-list_string_utf8-utf16_05	shared	refused	AdapterGeneration #600
+r1-list_string_utf8-utf16_05	multi	refused	AdapterGeneration #602
+r1-list_string_utf8-utf16_05	shared	refused	AdapterGeneration #602
 r1-list_string_utf8-utf16_06	multi	refused	AdapterGeneration #545
 r1-list_string_utf8-utf16_06	shared	refused	AdapterGeneration #545
 r1-list_string_utf8-utf16_07	multi	refused	AdapterGeneration #545
@@ -322,32 +362,32 @@ r1-string_char_latin1utf16-latin1utf16_06	multi	refused	AdapterGeneration #582
 r1-string_char_latin1utf16-latin1utf16_06	shared	refused	AdapterGeneration #582
 r1-string_char_latin1utf16-latin1utf16_07	multi	refused	AdapterGeneration #582
 r1-string_char_latin1utf16-latin1utf16_07	shared	refused	AdapterGeneration #582
-r1-string_char_latin1utf16-utf8_00	multi	refused	AdapterGeneration #545
-r1-string_char_latin1utf16-utf8_00	shared	refused	AdapterGeneration #545
-r1-string_char_latin1utf16-utf8_01	multi	refused	AdapterGeneration #600
-r1-string_char_latin1utf16-utf8_01	shared	refused	AdapterGeneration #600
+r1-string_char_latin1utf16-utf8_00	multi	refused	AdapterGeneration #602
+r1-string_char_latin1utf16-utf8_00	shared	refused	AdapterGeneration #602
+r1-string_char_latin1utf16-utf8_01	multi	refused	AdapterGeneration #602
+r1-string_char_latin1utf16-utf8_01	shared	refused	AdapterGeneration #602
 r1-string_char_latin1utf16-utf8_02	multi	refused	AdapterGeneration #545
 r1-string_char_latin1utf16-utf8_02	shared	refused	AdapterGeneration #545
 r1-string_char_latin1utf16-utf8_03	multi	refused	AdapterGeneration #545
 r1-string_char_latin1utf16-utf8_03	shared	refused	AdapterGeneration #545
-r1-string_char_latin1utf16-utf8_04	multi	refused	AdapterGeneration #600
-r1-string_char_latin1utf16-utf8_04	shared	refused	AdapterGeneration #600
+r1-string_char_latin1utf16-utf8_04	multi	refused	AdapterGeneration #602
+r1-string_char_latin1utf16-utf8_04	shared	refused	AdapterGeneration #602
 r1-string_char_latin1utf16-utf8_05	multi	refused	AdapterGeneration #545
 r1-string_char_latin1utf16-utf8_05	shared	refused	AdapterGeneration #545
 r1-string_char_latin1utf16-utf8_07	multi	match-trap	-
 r1-string_char_latin1utf16-utf8_07	shared	match-trap	-
 r1-string_char_utf16-latin1utf16_00	multi	refused	AdapterGeneration #545
 r1-string_char_utf16-latin1utf16_00	shared	refused	AdapterGeneration #545
-r1-string_char_utf16-latin1utf16_01	multi	refused	AdapterGeneration #545
-r1-string_char_utf16-latin1utf16_01	shared	refused	AdapterGeneration #545
+r1-string_char_utf16-latin1utf16_01	multi	refused	AdapterGeneration #602
+r1-string_char_utf16-latin1utf16_01	shared	refused	AdapterGeneration #602
 r1-string_char_utf16-latin1utf16_02	multi	match	-
 r1-string_char_utf16-latin1utf16_02	shared	match	-
 r1-string_char_utf16-latin1utf16_03	multi	refused	AdapterGeneration #545
 r1-string_char_utf16-latin1utf16_03	shared	refused	AdapterGeneration #545
-r1-string_char_utf16-latin1utf16_04	multi	refused	AdapterGeneration #545
-r1-string_char_utf16-latin1utf16_04	shared	refused	AdapterGeneration #545
-r1-string_char_utf16-latin1utf16_05	multi	refused	AdapterGeneration #600
-r1-string_char_utf16-latin1utf16_05	shared	refused	AdapterGeneration #600
+r1-string_char_utf16-latin1utf16_04	multi	refused	AdapterGeneration #602
+r1-string_char_utf16-latin1utf16_04	shared	refused	AdapterGeneration #602
+r1-string_char_utf16-latin1utf16_05	multi	refused	AdapterGeneration #602
+r1-string_char_utf16-latin1utf16_05	shared	refused	AdapterGeneration #602
 r1-string_char_utf16-latin1utf16_06	multi	refused	AdapterGeneration #545
 r1-string_char_utf16-latin1utf16_06	shared	refused	AdapterGeneration #545
 r1-string_char_utf16-latin1utf16_07	multi	refused	AdapterGeneration #545
@@ -372,8 +412,8 @@ r1-string_char_utf16-utf8_00	multi	refused	AdapterGeneration #545
 r1-string_char_utf16-utf8_00	shared	refused	AdapterGeneration #545
 r1-string_char_utf16-utf8_01	multi	refused	AdapterGeneration #545
 r1-string_char_utf16-utf8_01	shared	refused	AdapterGeneration #545
-r1-string_char_utf16-utf8_02	multi	refused	AdapterGeneration #600
-r1-string_char_utf16-utf8_02	shared	refused	AdapterGeneration #600
+r1-string_char_utf16-utf8_02	multi	refused	AdapterGeneration #602
+r1-string_char_utf16-utf8_02	shared	refused	AdapterGeneration #602
 r1-string_char_utf16-utf8_03	multi	refused	AdapterGeneration #545
 r1-string_char_utf16-utf8_03	shared	refused	AdapterGeneration #545
 r1-string_char_utf16-utf8_04	multi	refused	AdapterGeneration #545
@@ -386,18 +426,18 @@ r1-string_char_utf8-latin1utf16_00	multi	match-trap	-
 r1-string_char_utf8-latin1utf16_00	shared	match-trap	-
 r1-string_char_utf8-latin1utf16_01	multi	refused	AdapterGeneration #545
 r1-string_char_utf8-latin1utf16_01	shared	refused	AdapterGeneration #545
-r1-string_char_utf8-latin1utf16_02	multi	refused	AdapterGeneration #545
-r1-string_char_utf8-latin1utf16_02	shared	refused	AdapterGeneration #545
-r1-string_char_utf8-latin1utf16_03	multi	refused	AdapterGeneration #600
-r1-string_char_utf8-latin1utf16_03	shared	refused	AdapterGeneration #600
+r1-string_char_utf8-latin1utf16_02	multi	refused	AdapterGeneration #602
+r1-string_char_utf8-latin1utf16_02	shared	refused	AdapterGeneration #602
+r1-string_char_utf8-latin1utf16_03	multi	refused	AdapterGeneration #602
+r1-string_char_utf8-latin1utf16_03	shared	refused	AdapterGeneration #602
 r1-string_char_utf8-latin1utf16_04	multi	refused	AdapterGeneration #545
 r1-string_char_utf8-latin1utf16_04	shared	refused	AdapterGeneration #545
-r1-string_char_utf8-latin1utf16_06	multi	refused	AdapterGeneration #600
-r1-string_char_utf8-latin1utf16_06	shared	refused	AdapterGeneration #600
+r1-string_char_utf8-latin1utf16_06	multi	refused	AdapterGeneration #602
+r1-string_char_utf8-latin1utf16_06	shared	refused	AdapterGeneration #602
 r1-string_char_utf8-latin1utf16_07	multi	refused	AdapterGeneration #545
 r1-string_char_utf8-latin1utf16_07	shared	refused	AdapterGeneration #545
-r1-string_char_utf8-utf16_00	multi	refused	AdapterGeneration #600
-r1-string_char_utf8-utf16_00	shared	refused	AdapterGeneration #600
+r1-string_char_utf8-utf16_00	multi	refused	AdapterGeneration #602
+r1-string_char_utf8-utf16_00	shared	refused	AdapterGeneration #602
 r1-string_char_utf8-utf16_01	multi	refused	AdapterGeneration #545
 r1-string_char_utf8-utf16_01	shared	refused	AdapterGeneration #545
 r1-string_char_utf8-utf16_02	multi	refused	AdapterGeneration #545
@@ -406,8 +446,8 @@ r1-string_char_utf8-utf16_03	multi	match	-
 r1-string_char_utf8-utf16_03	shared	match	-
 r1-string_char_utf8-utf16_04	multi	refused	AdapterGeneration #545
 r1-string_char_utf8-utf16_04	shared	refused	AdapterGeneration #545
-r1-string_char_utf8-utf16_05	multi	refused	AdapterGeneration #545
-r1-string_char_utf8-utf16_05	shared	refused	AdapterGeneration #545
+r1-string_char_utf8-utf16_05	multi	refused	AdapterGeneration #602
+r1-string_char_utf8-utf16_05	shared	refused	AdapterGeneration #602
 r1-string_char_utf8-utf16_06	multi	match	-
 r1-string_char_utf8-utf16_06	shared	match	-
 r1-string_char_utf8-utf16_07	multi	refused	AdapterGeneration #545
@@ -450,22 +490,22 @@ r1-string_latin1utf16-utf8_03	multi	match-trap	-
 r1-string_latin1utf16-utf8_03	shared	match-trap	-
 r1-string_latin1utf16-utf8_04	multi	match	-
 r1-string_latin1utf16-utf8_04	shared	refused	AdapterGeneration #545
-r1-string_latin1utf16-utf8_05	multi	fused-trap	-
-r1-string_latin1utf16-utf8_05	shared	refused	AdapterGeneration #545
+r1-string_latin1utf16-utf8_05	multi	refused	AdapterGeneration #602	#602: was fused-trap (the string copy step took (params_ptr, retptr) for a string)
+r1-string_latin1utf16-utf8_05	shared	refused	AdapterGeneration #602
 r1-string_latin1utf16-utf8_06	multi	match-trap	-
 r1-string_latin1utf16-utf8_06	shared	match-trap	-
 r1-string_latin1utf16-utf8_07	multi	match	-
 r1-string_latin1utf16-utf8_07	shared	refused	AdapterGeneration #545
-r1-string_utf16-latin1utf16_00	multi	match-trap	-
-r1-string_utf16-latin1utf16_00	shared	refused	AdapterGeneration #545
-r1-string_utf16-latin1utf16_01	multi	refused	AdapterGeneration #600
-r1-string_utf16-latin1utf16_01	shared	refused	AdapterGeneration #600
+r1-string_utf16-latin1utf16_00	multi	refused	AdapterGeneration #602	#602: was match-trap, through the adapter that took (params_ptr, retptr) for a string
+r1-string_utf16-latin1utf16_00	shared	refused	AdapterGeneration #602
+r1-string_utf16-latin1utf16_01	multi	refused	AdapterGeneration #602
+r1-string_utf16-latin1utf16_01	shared	refused	AdapterGeneration #602
 r1-string_utf16-latin1utf16_02	multi	match	-
 r1-string_utf16-latin1utf16_02	shared	refused	AdapterGeneration #545
 r1-string_utf16-latin1utf16_03	multi	match-trap	-
 r1-string_utf16-latin1utf16_03	shared	refused	AdapterGeneration #545
-r1-string_utf16-latin1utf16_04	multi	refused	AdapterGeneration #600
-r1-string_utf16-latin1utf16_04	shared	refused	AdapterGeneration #600
+r1-string_utf16-latin1utf16_04	multi	refused	AdapterGeneration #602
+r1-string_utf16-latin1utf16_04	shared	refused	AdapterGeneration #602
 r1-string_utf16-latin1utf16_05	multi	match	-
 r1-string_utf16-latin1utf16_05	shared	refused	AdapterGeneration #545
 r1-string_utf16-latin1utf16_06	multi	match-trap	-
@@ -492,20 +532,20 @@ r1-string_utf16-utf8_01	multi	match-trap	-
 r1-string_utf16-utf8_01	shared	match-trap	-
 r1-string_utf16-utf8_02	multi	match	-
 r1-string_utf16-utf8_02	shared	refused	AdapterGeneration #545
-r1-string_utf16-utf8_03	multi	fused-trap	-
-r1-string_utf16-utf8_03	shared	refused	AdapterGeneration #545
+r1-string_utf16-utf8_03	multi	refused	AdapterGeneration #602	#602: was fused-trap (the string copy step took (params_ptr, retptr) for a string)
+r1-string_utf16-utf8_03	shared	refused	AdapterGeneration #602
 r1-string_utf16-utf8_04	multi	match-trap	-
 r1-string_utf16-utf8_04	shared	match-trap	-
 r1-string_utf16-utf8_05	multi	match	-
 r1-string_utf16-utf8_05	shared	refused	AdapterGeneration #545
-r1-string_utf16-utf8_06	multi	refused	AdapterGeneration #545
-r1-string_utf16-utf8_06	shared	refused	AdapterGeneration #545
-r1-string_utf16-utf8_07	multi	refused	AdapterGeneration #600
-r1-string_utf16-utf8_07	shared	refused	AdapterGeneration #600
+r1-string_utf16-utf8_06	multi	refused	AdapterGeneration #602
+r1-string_utf16-utf8_06	shared	refused	AdapterGeneration #602
+r1-string_utf16-utf8_07	multi	refused	AdapterGeneration #602
+r1-string_utf16-utf8_07	shared	refused	AdapterGeneration #602
 r1-string_utf8-latin1utf16_00	multi	match-trap	-
 r1-string_utf8-latin1utf16_00	shared	refused	AdapterGeneration #545
-r1-string_utf8-latin1utf16_02	multi	refused	AdapterGeneration #600
-r1-string_utf8-latin1utf16_02	shared	refused	AdapterGeneration #600
+r1-string_utf8-latin1utf16_02	multi	refused	AdapterGeneration #602
+r1-string_utf8-latin1utf16_02	shared	refused	AdapterGeneration #602
 r1-string_utf8-latin1utf16_03	multi	match-trap	-
 r1-string_utf8-latin1utf16_03	shared	refused	AdapterGeneration #545
 r1-string_utf8-latin1utf16_04	multi	match	-
@@ -514,20 +554,20 @@ r1-string_utf8-latin1utf16_05	multi	match	-
 r1-string_utf8-latin1utf16_05	shared	match	-
 r1-string_utf8-latin1utf16_06	multi	match-trap	-
 r1-string_utf8-latin1utf16_06	shared	refused	AdapterGeneration #545
-r1-string_utf8-latin1utf16_07	multi	fused-trap	-
-r1-string_utf8-latin1utf16_07	shared	refused	AdapterGeneration #545
+r1-string_utf8-latin1utf16_07	multi	refused	AdapterGeneration #602	#602: was fused-trap (the string copy step took (params_ptr, retptr) for a string)
+r1-string_utf8-latin1utf16_07	shared	refused	AdapterGeneration #602
 r1-string_utf8-utf16_00	multi	match	-
 r1-string_utf8-utf16_00	shared	refused	AdapterGeneration #545
-r1-string_utf8-utf16_01	multi	match-trap	-
-r1-string_utf8-utf16_01	shared	refused	AdapterGeneration #545
+r1-string_utf8-utf16_01	multi	refused	AdapterGeneration #602	#602: was match-trap, through the adapter that took (params_ptr, retptr) for a string
+r1-string_utf8-utf16_01	shared	refused	AdapterGeneration #602
 r1-string_utf8-utf16_02	multi	match	-
 r1-string_utf8-utf16_02	shared	match	-
 r1-string_utf8-utf16_03	multi	match	-
 r1-string_utf8-utf16_03	shared	refused	AdapterGeneration #545
-r1-string_utf8-utf16_04	multi	match-trap	-
-r1-string_utf8-utf16_04	shared	refused	AdapterGeneration #545
-r1-string_utf8-utf16_05	multi	refused	AdapterGeneration #600
-r1-string_utf8-utf16_05	shared	refused	AdapterGeneration #600
+r1-string_utf8-utf16_04	multi	refused	AdapterGeneration #602	#602: was match-trap, through the adapter that took (params_ptr, retptr) for a string
+r1-string_utf8-utf16_04	shared	refused	AdapterGeneration #602
+r1-string_utf8-utf16_05	multi	refused	AdapterGeneration #602
+r1-string_utf8-utf16_05	shared	refused	AdapterGeneration #602
 r1-string_utf8-utf16_06	multi	match	-
 r1-string_utf8-utf16_06	shared	refused	AdapterGeneration #545
 r1-string_utf8-utf16_07	multi	match-trap	-
@@ -572,8 +612,8 @@ r2-list_record_na_04	multi	match	-
 r2-list_record_na_04	shared	match	-
 r2-list_record_na_07	multi	match	-
 r2-list_record_na_07	shared	match	-
-r2-list_string_utf16-utf8_06	multi	refused	AdapterGeneration #545
-r2-list_string_utf16-utf8_06	shared	refused	AdapterGeneration #545
+r2-list_string_utf16-utf8_06	multi	refused	AdapterGeneration #602
+r2-list_string_utf16-utf8_06	shared	refused	AdapterGeneration #602
 r2-record_na_02	multi	match	-
 r2-record_na_02	shared	match	-
 r2-record_na_05	multi	match	-	#599: bool/flags normalised in memory
@@ -584,19 +624,19 @@ r2-record_string_latin1utf16-latin1utf16_02	multi	refused	AdapterGeneration #582
 r2-record_string_latin1utf16-latin1utf16_02	shared	refused	AdapterGeneration #582
 r2-record_string_latin1utf16-latin1utf16_04	multi	refused	AdapterGeneration #582
 r2-record_string_latin1utf16-latin1utf16_04	shared	refused	AdapterGeneration #582
-r2-record_string_latin1utf16-utf8_02	multi	refused	AdapterGeneration #600
+r2-record_string_latin1utf16-utf8_02	multi	match	-
 r2-record_string_latin1utf16-utf8_02	shared	refused	AdapterGeneration #600
 r2-record_string_latin1utf16-utf8_03	multi	refused	AdapterGeneration #545
 r2-record_string_latin1utf16-utf8_03	shared	refused	AdapterGeneration #545
-r2-record_string_utf16-latin1utf16_00	multi	refused	AdapterGeneration #600
-r2-record_string_utf16-latin1utf16_00	shared	refused	AdapterGeneration #600
+r2-record_string_utf16-latin1utf16_00	multi	refused	AdapterGeneration #602
+r2-record_string_utf16-latin1utf16_00	shared	refused	AdapterGeneration #602
 r2-record_string_utf16-latin1utf16_01	multi	refused	AdapterGeneration #545
 r2-record_string_utf16-latin1utf16_01	shared	refused	AdapterGeneration #545
 r2-record_string_utf16-latin1utf16_04	multi	refused	AdapterGeneration #545
 r2-record_string_utf16-latin1utf16_04	shared	refused	AdapterGeneration #545
-r2-record_string_utf16-latin1utf16_05	multi	refused	AdapterGeneration #545
-r2-record_string_utf16-latin1utf16_05	shared	refused	AdapterGeneration #545
-r2-record_string_utf16-latin1utf16_06	multi	refused	AdapterGeneration #600
+r2-record_string_utf16-latin1utf16_05	multi	refused	AdapterGeneration #602
+r2-record_string_utf16-latin1utf16_05	shared	refused	AdapterGeneration #602
+r2-record_string_utf16-latin1utf16_06	multi	match-trap	-
 r2-record_string_utf16-latin1utf16_06	shared	refused	AdapterGeneration #600
 r2-record_string_utf16-utf16_00	multi	match	-
 r2-record_string_utf16-utf16_00	shared	match	-
@@ -604,28 +644,28 @@ r2-record_string_utf16-utf16_05	multi	match-trap	-
 r2-record_string_utf16-utf16_05	shared	match-trap	-
 r2-record_string_utf16-utf16_07	multi	match	-
 r2-record_string_utf16-utf16_07	shared	wrong	-	#622: both bump allocators start at 1024 in the one shared memory, so the callee buffer aliases caller data (match with the callee heap moved to 16384)
-r2-record_string_utf16-utf8_00	multi	refused	AdapterGeneration #600
+r2-record_string_utf16-utf8_00	multi	match	-
 r2-record_string_utf16-utf8_00	shared	refused	AdapterGeneration #600
 r2-record_string_utf16-utf8_01	multi	refused	AdapterGeneration #545
 r2-record_string_utf16-utf8_01	shared	refused	AdapterGeneration #545
 r2-record_string_utf16-utf8_05	multi	refused	AdapterGeneration #545
 r2-record_string_utf16-utf8_05	shared	refused	AdapterGeneration #545
-r2-record_string_utf16-utf8_06	multi	refused	AdapterGeneration #600
-r2-record_string_utf16-utf8_06	shared	refused	AdapterGeneration #600
+r2-record_string_utf16-utf8_06	multi	refused	AdapterGeneration #602
+r2-record_string_utf16-utf8_06	shared	refused	AdapterGeneration #602
 r2-record_string_utf8-latin1utf16_00	multi	refused	AdapterGeneration #545
 r2-record_string_utf8-latin1utf16_00	shared	refused	AdapterGeneration #545
-r2-record_string_utf8-latin1utf16_01	multi	refused	AdapterGeneration #600
+r2-record_string_utf8-latin1utf16_01	multi	match-trap	-
 r2-record_string_utf8-latin1utf16_01	shared	refused	AdapterGeneration #600
 r2-record_string_utf8-latin1utf16_02	multi	refused	AdapterGeneration #545
 r2-record_string_utf8-latin1utf16_02	shared	refused	AdapterGeneration #545
-r2-record_string_utf8-latin1utf16_04	multi	refused	AdapterGeneration #600
+r2-record_string_utf8-latin1utf16_04	multi	match-trap	-
 r2-record_string_utf8-latin1utf16_04	shared	refused	AdapterGeneration #600
 r2-record_string_utf8-latin1utf16_05	multi	refused	AdapterGeneration #545
 r2-record_string_utf8-latin1utf16_05	shared	refused	AdapterGeneration #545
-r2-record_string_utf8-utf16_00	multi	refused	AdapterGeneration #545
-r2-record_string_utf8-utf16_00	shared	refused	AdapterGeneration #545
-r2-record_string_utf8-utf16_01	multi	refused	AdapterGeneration #600
-r2-record_string_utf8-utf16_01	shared	refused	AdapterGeneration #600
+r2-record_string_utf8-utf16_00	multi	refused	AdapterGeneration #602
+r2-record_string_utf8-utf16_00	shared	refused	AdapterGeneration #602
+r2-record_string_utf8-utf16_01	multi	refused	AdapterGeneration #602
+r2-record_string_utf8-utf16_01	shared	refused	AdapterGeneration #602
 r2-record_string_utf8-utf16_05	multi	refused	AdapterGeneration #545
 r2-record_string_utf8-utf16_05	shared	refused	AdapterGeneration #545
 r2-record_string_utf8-utf8_00	multi	match-trap	-
@@ -636,8 +676,8 @@ r2-record_string_utf8-utf8_05	multi	match	-
 r2-record_string_utf8-utf8_05	shared	wrong	-	#622: both bump allocators start at 1024 in the one shared memory, so the callee buffer aliases caller data (match with the callee heap moved to 16384)
 r2-record_string_utf8-utf8_06	multi	match-trap	-
 r2-record_string_utf8-utf8_06	shared	match-trap	-
-r2-string_latin1utf16-utf8_00	multi	refused	AdapterGeneration #600
-r2-string_latin1utf16-utf8_00	shared	refused	AdapterGeneration #600
+r2-string_latin1utf16-utf8_00	multi	refused	AdapterGeneration #602
+r2-string_latin1utf16-utf8_00	shared	refused	AdapterGeneration #602
 r2-string_utf16-utf16_00	multi	match	-
 r2-string_utf16-utf16_00	shared	match	-
 r2-string_utf8-latin1utf16_01	multi	refused	AdapterGeneration #545
@@ -652,3 +692,9 @@ r2-variant_na_03	multi	match	-
 r2-variant_na_03	shared	match	-
 r2-variant_na_06	multi	match	-
 r2-variant_na_06	shared	match	-
+issue600-string-and-list-list-u32	multi	refused	AdapterGeneration #600	#600: inner lists next to a string reached the callee as caller pointers (66000, unfused 63554015) at 2d928b3 before the per-param guard; refused on c472fb2
+issue600-string-and-list-list-u32	shared	refused	AdapterGeneration #600	#600
+issue600-string-and-list3-u32	multi	refused	AdapterGeneration #600	#600: depth-3 lists next to a string reached the callee as caller pointers (0, unfused 16) at 2d928b3 before the per-param guard; refused on c472fb2
+issue600-string-and-list3-u32	shared	refused	AdapterGeneration #600	#600
+issue600-string-and-option-list-u32	multi	refused	AdapterGeneration #600	#600: a list behind an option next to a string reached the callee as a caller pointer on c472fb2
+issue600-string-and-option-list-u32	shared	refused	AdapterGeneration #600	#600: matched on c472fb2 (the caller pointer is valid in one memory); refused by the copy step

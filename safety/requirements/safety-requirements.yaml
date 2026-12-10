@@ -4714,3 +4714,93 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-12-08T20:30:00Z
+  - id: SR-170
+    type: sw-req
+    title: "A nested list copy asks realloc for the alignment of the list's element"
+    status: implemented
+    release: v0.78.0
+    description: "When a cross-component adapter copies a list nested inside another list's elements (the list<u32> buffers of a list<list<u32>>), it shall call the destination's realloc with the Canonical ABI alignment of that inner list's element, as store_list does, and not with 1. Top-level and conditional list copies have asked for the element alignment since SR-136; the per-element inner copy (emit_inner_pointer_fixup) still asked for 1 for every non-string buffer. Measured on main c472fb2 (#514): for a list<list<u32>> with two inner lists the callee realloc saw alignments 4, 1, 1 under multi and shared memory, where the unfused component asks for 4, 4, 4. A string keeps the alignment of its encoding. Only the param direction of a list<list<u32>> has a fixture; the result direction and the inner list of a conditional payload go through the same emitter, emit_inner_pointer_fixup. The verbatim deep copy in emit_param_nested_indirections and emit_patch_nested_indirections still asks realloc for alignment 1 for a non-string inner list; no parsed input reaches it today, because the element walk does not follow compound elements (seven param and result shapes probed, each matched or refused)."
+    links:
+      - type: derives-from
+        target: SYS-4
+    fields:
+      verification-criteria: >
+        Fails if the callee realloc of the
+        issue514-list-list-u32-realloc-align fixture, which records every
+        alignment it is asked for, sees a different sequence fused (multi
+        or shared memory) than unfused under wasmtime (4, 4, 4), or if the
+        copied elements differ.
+    provenance:
+      created-by: ai-assisted
+      model: claude-fable-5-2
+      timestamp: 2026-12-08T12:00:00Z
+  - id: SR-171
+    type: sw-req
+    title: "A pointer, length or discriminant in an i64-joined variant payload slot is read wrapped to i32"
+    status: implemented
+    release: v0.78.0
+    description: "A variant whose cases flatten to different core types has payload slots of the joined type: variant { a(u64), b(list<string>) } flattens to (i32, i64, i32), so the list pointer of case b travels in an i64 slot. When the adapter copies such a payload across memories it shall read the pointer, the length and any enclosing discriminant from an i64 slot with i32.wrap_i64, as lift_flat_variant does, write the callee-side pointer back zero-extended, as lower_flat_variant does, and leave the slot untouched when another case is active. Measured on main c472fb2 (#517): the copy read the i64 locals as i32, the fused module failed validation (type mismatch: expected i32, found i64) and fuse refused it as a meld defect (the issue, filed before the library validated its output, reports it written at exit 0). Covered: flat params on the memory-copy and the return-area (retptr) adapters, which now share one emitter. Not covered: a resource handle in an i64-joined slot, and the async adapters."
+    links:
+      - type: derives-from
+        target: SYS-4
+    fields:
+      verification-criteria: >
+        Fails if any issue517 fixture (list<string> payload, the same
+        behind a string argument, the same with a tuple result through
+        the return area, option<string> payload whose discriminant is the
+        i64 slot) gives a fused result, under multi or shared memory,
+        that differs from the unfused wasmtime run, including the u64
+        case passed through unchanged.
+    provenance:
+      created-by: ai-assisted
+      model: claude-fable-5-2
+      timestamp: 2026-12-08T13:00:00Z
+  - id: SR-172
+    type: sw-req
+    title: "A call that spills its params to a params area and needs a string transcoded is refused, whatever its result"
+    status: implemented
+    release: v0.78.0
+    description: "A call with more than 16 flat params passes them in a params area in memory. When a string in that area must be converted between the two components' string encodings, meld has no emitter that copies the area and transcodes inside it, so fuse shall refuse the call with an error naming #602, for every result shape. SR-128 refused the flat-result case. A string or list result routed the call to the return-area transcoding adapter instead, where the caller's (params_ptr, retptr) passed the one-extra-parameter check and the string copy step took those two locals for a string's (ptr, len). Measured on main c472fb2: three differential fixtures (string + 15 u32 params, string result; utf16 to utf8, latin1+utf16 to utf8, utf8 to latin1+utf16) fused under multi memory and trapped where the unfused component returns; three more with an invalid string trapped as unfused does, through the same adapter. Transcoding inside a params area is not implemented; #602 stays open for it."
+    links:
+      - type: derives-from
+        target: SYS-4
+    fields:
+      verification-criteria: >
+        Fails if a params-area fixture that needs a string transcoded
+        (r1-string_utf16-utf8_03, r1-string_latin1utf16-utf8_05,
+        r1-string_utf8-latin1utf16_07, issue602-params-ptr-utf16-utf8,
+        issue602-params-ptr-utf8-utf16) gives a fused outcome, under
+        multi or shared memory, that is neither the unfused answer nor a
+        refusal naming #602, or if the same-encoding control stops
+        matching.
+    provenance:
+      created-by: ai-assisted
+      model: claude-fable-5-2
+      timestamp: 2026-12-08T14:00:00Z
+  - id: SR-173
+    type: sw-req
+    title: "A cross-encoding call transcodes every string it passes where that string sits, or is refused"
+    status: implemented
+    release: v0.78.0
+    description: "When the caller's and callee's string encodings differ, a fused call shall give the callee every string it passes in the callee's encoding and memory, or fuse shall refuse the call; it shall never forward a caller pointer or a caller-encoded string. (1) #603, #600: under multi memory a call with flat results whose strings are not the single (ptr, len) in params 0 and 1 (a string behind another field of a flat record, several strings, a list<string>) goes to a copy-step adapter that transcodes each unconditional (ptr, len) pair at its own flat position and each string inside a list element, in all six directions between utf8, utf16 and latin1+utf16. Under shared memory such a call is still refused (#600). (2) #600: a string or list behind an option, result or variant discriminant is not an unconditional pair, and neither transcoding route copies it, so a cross-encoding call that carries one is refused. Measured on main c472fb2 under multi memory: f(s: string, o: option<string>) utf16 to utf8 gave 33555009 where unfused gives 37945921, and f(o: option<string>) -> string gave 1002 where unfused gives 1069; both validated and ran at exit 0. (3) The value checks a transcoding adapter runs on what the callee receives read a string inside a list element in the callee's encoding; in the caller's they trapped on every non-ASCII string once such lists fused. (4) #600: whether a list param fuses is decided for that param alone. The copy step finds the pointers inside a list element by walking the element's type, and the walk does not follow a compound element, named or inline (the parser keeps every nested record, tuple, inner list and option as a type index), and skips option, result and variant payloads; in practice only a list<string> element is transcoded. A list param is transcoded only when the walk finds every pointer its resolved copy layout says an element holds, each of them a string or a list of strings; every other list in a cross-encoding call is refused. The flat-result route, the return-area route and the async route share this predicate. The earlier predicate asked whether some param carried a transcodable nested string and whether all element types yielded only transcodable pointers, which is vacuously true for an element type the walk cannot see into, so one list<string> param passed every other list param. Measured under multi memory, utf16 to utf8: f(a: list<string>, b: list<record { s: string, n: u32 }>) gave 986920292 where unfused gives 568732098; with b: list<list<string>>, 863060580 against 2094449191; with b: list<option<string>>, 863120131 against 572535525. With a flat result this was reachable only through the copy-step adapter of (1) and never on main; with a string result the return-area adapter gave the same three wrong values on main c472fb2. (5) A call routed to a copy-step adapter while the resolver traced the canonical options of only one side is refused: the copy step reads the traced encodings, and the utf8 the route assumes for the untraced side is a guess. A call whose strings are all top-level params of the plain transcoding adapter takes that utf8 default, as on main. Relation to SR-128: SR-128 refuses every cross-encoding call on the flat transcode path except one with a single top-level string in params 0 and 1; SR-173 narrows it under multi memory for the shapes the copy-step adapter transcodes (a string behind another field of a flat record, several strings, a list<string>), which now fuse, and leaves it as written under shared memory. SR-128's own text is unchanged. Its test cross_encoding_shapes_the_flat_transcoder_cannot_handle_are_refused changed with this requirement: issue600-list-string and issue603-record-string-id64 moved from refused under both strategies to equal to the unfused result under multi and refused under shared; issue600-list-option-string-utf8-to-utf16 is still refused under both; issue600-string-and-option-string and issue600-option-string-param-string-result were added, refused under both; and a refusal may name #545 as well as #600, because the return-area adapter refuses a shared-memory call before it looks at the shape. Not covered: transcoding within one shared memory, conditional strings and a list of anything but strings (refused), a params area (SR-172). On the async route only the refusal of (4) is covered, by a unit test of the shared guard; no async call is run."
+    links:
+      - type: derives-from
+        target: SYS-4
+    fields:
+      verification-criteria: >
+        Fails if, under multi memory, any of issue603-record-string,
+        issue603-record-string-id64, issue600-list-string or the six
+        issue603-record-list-<caller>-to-<callee> fixtures gives a fused
+        result other than the unfused wasmtime result; if any of them
+        under shared memory gives anything but that result or a #600
+        refusal; or if issue600-string-and-option-string or
+        issue600-option-string-param-string-result fuses to a module whose
+        result differs from the unfused one; or if any of the six
+        issue600-list-string-and-list-<record|list-string|option-string>
+        fixtures, with a u32 or a string result, fuses under multi or
+        shared memory to a module whose result differs from the unfused
+        one.
+    provenance:
+      created-by: ai-assisted
+      model: claude-fable-5-2
+      timestamp: 2026-12-08T16:00:00Z
