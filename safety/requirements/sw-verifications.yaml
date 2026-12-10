@@ -2477,7 +2477,7 @@ artifacts:
     type: sw-verification
     title: "Verification of SR-170: nested list copies ask realloc for the element alignment"
     status: implemented
-    release: v0.77.0
+    release: v0.78.0
     description: "meld-core/tests/realloc_element_align_514.rs nested_list_copy_asks_realloc_for_the_element_alignment runs tests/fixtures/abi_diff/issue514-list-list-u32-realloc-align.wat unfused (wasmtime) and fused under multi and shared memory. The callee realloc folds every requested alignment into a hash that the call returns with the sum of the copied elements; the test requires the unfused value (3972015: alignments 4, 4, 4, sum 15) from all three. The fixture is also two rows of the differential ledger outcomes.tsv (match). Mutant: ignoring the inner layout's element alignment gives 3876015 (4, 1, 1) and fails the test."
     links:
       - type: verifies
@@ -2490,7 +2490,7 @@ artifacts:
     type: sw-verification
     title: "Verification of SR-171: i64-joined variant payload slots are read wrapped to i32"
     status: implemented
-    release: v0.77.0
+    release: v0.78.0
     description: "meld-core/tests/variant_i64_join_517.rs runs four fixtures from tests/fixtures/abi_diff unfused (wasmtime) and fused under multi and shared memory and requires one fixed answer from all three runs: issue517-variant-i64-join-list-string (205543), issue517-string-then-variant-i64-join (30205768), issue517-variant-i64-join-retptr (205557) and issue517-variant-i64-join-option-string (2222). Each fixture also calls the u64 case with a value above 32 bits, which must arrive whole; in the option fixture its low half reads as the option's `some`, so a copy guarded by that slot alone would fire. The fixtures are eight rows of the differential ledger outcomes.tsv (match). Mutant: treating every flat slot as i32 fails all four tests with the validation error the issue reports."
     links:
       - type: verifies
@@ -2503,7 +2503,7 @@ artifacts:
     type: sw-verification
     title: "Verification of SR-172: spilled params that need a transcode are refused for every result shape"
     status: implemented
-    release: v0.77.0
+    release: v0.78.0
     description: "meld-core/tests/params_area_transcode_602.rs runs five params-area fixtures from tests/fixtures/abi_diff unfused (wasmtime) and fused under multi and shared memory, and accepts only the unfused answer or a refusal whose message names #602; the same-encoding control must return 131144 under multi. In the differential ledger outcomes.tsv the three string-result fixtures moved from fused-trap to refused under multi, three invalid-string fixtures moved from match-trap to refused, and 80 rows that were already refused now give #602 as their reason. Observed failing before the change: the ledger run on c472fb2 records fused-trap for the three string-result fixtures."
     links:
       - type: verifies
@@ -2516,7 +2516,7 @@ artifacts:
     type: sw-verification
     title: "Verification of SR-173: strings in records and lists are transcoded in place across encodings, hidden ones are refused"
     status: implemented
-    release: v0.77.0
+    release: v0.78.0
     description: "meld-core/tests/record_string_transcode_603.rs runs issue603-record-string (3561624250), issue603-record-string-id64 (546085388) and six fixtures, one per ordered pair of differing encodings, that pass record { id, name, tag } and a list<string> in one call with a name that is non-ASCII and not latin1; each must give the unfused wasmtime answer under multi memory and that answer or a #600 refusal under shared. meld-core/tests/nested_string_transcode_600.rs requires issue600-list-string to match under multi (132104) and the two hidden-string fixtures (a string plus an option<string>; an option<string> param with a string result) to match or be refused, never differ. tests/abi_differential.rs cross_encoding_shapes_the_flat_transcoder_cannot_handle_are_refused pins which of five fixtures fuse and which are refused. Ledger outcomes.tsv: 15 rows moved from refused to match or match-trap under multi; 16 new rows; no row is wrong or fused-trap because of this change. Observed failing before the change: the two hidden-string tests (33555009 and 1002), and r1-list_string_utf8-latin1utf16_05 as fused-trap while the checks still read the caller's encoding. Per-param decision (SR-173 item 4): a_list_of_strings_does_not_vouch_for_the_list_next_to_it and its _with_a_string_result twin in nested_string_transcode_600.rs run six fixtures, f(a: list<string>, b) with b a list of record { s: string, n: u32 }, of list<string> or of option<string>, each with a u32 and with a string result, and accept the unfused answer or a refusal; a_list_of_records_holding_a_string_alone_is_refused_or_right is the control with no list<string> beside it. All seven are refused under both strategies today (14 new ledger rows, no existing row moved). The unit tests issue600_a_list_string_param_does_not_vouch_for_the_list_next_to_it and issue600_a_call_with_one_unknown_string_encoding_is_refused (adapter/fact.rs) exercise the shared guard on an async-lift site and the copy-step refusal. Observed failing before the per-param predicate: both integration tests (first failure 986920292 against 568732098) and both unit tests; the control passed before and after."
     links:
       - type: verifies
