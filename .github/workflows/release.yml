@@ -331,6 +331,25 @@ jobs:
           echo "::notice::Toolchain SBOM written to release-assets/meld-${BARE}.cdx.json"
           ls -la release-assets/
 
+      # Phase 6a: docs-inventory.json for the site (docs-contribution). Before
+      # SHA256SUMS, so its digest enters the manifest and the cosign signature
+      # covers it. The generator reads the docs of the checked-out tag;
+      # docs_snippets in CI is what makes each listed snippet `tested`. The
+      # inventory must name this release, so a version mismatch fails here.
+      - name: Generate docs-inventory.json
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          VERSION="${INPUT_TAG:-${GITHUB_REF#refs/tags/}}"
+          BARE="${VERSION#v}"
+          cargo run --locked -q -p meld-cli --example docs_inventory > release-assets/docs-inventory.json
+          got=$(jq -r .version release-assets/docs-inventory.json)
+          [ "$got" = "$BARE" ] || { echo "::error::docs-inventory.json names $got, the tag is $BARE"; exit 1; }
+          [ "$(jq -r .schema release-assets/docs-inventory.json)" = "docs-inventory.v1" ]
+          jq -e '.pages | length > 0' release-assets/docs-inventory.json > /dev/null
+          echo "::notice::docs-inventory.json: $(jq '.pages | length' release-assets/docs-inventory.json) page(s)"
+
       # Phase 6b: CycloneDX VEX (#433, SR-87). Also BEFORE SHA256SUMS, so the
       # VEX's digest enters the checksum manifest and the cosign signature over
       # SHA256SUMS.txt covers it — the same machinery as the SBOM.
