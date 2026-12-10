@@ -4198,7 +4198,7 @@ artifacts:
     type: sw-req
     title: "No differential row is silently wrong, and an outsider can re-derive the ledger"
     status: draft
-    release: v0.77.0
+    release: v0.78.0
     description: "Serves North Star O3 (summary; indicator unmoved). Every Canonical ABI differential row that is wrong or accepts-invalid moves to match, match-trap or a loud refusal (wrong 20 -> 0, accepts-invalid 30 -> 0 from main 370d82b). The deliberate fused-trap rows form a capped list of at most 8 that may only shrink. A re-check kit (fixtures, ledger, one script) ships as a signed release asset. Negative controls: the kit reports drift against v0.69.0, and a planted wrong ledger row fails the job. Plan: docs/plans/v0.71.0.md, bet 1."
     links:
       - type: derives-from
@@ -4224,7 +4224,7 @@ artifacts:
     type: sw-req
     title: "The upstream component-model WAST suite runs as a required check with host imports"
     status: draft
-    release: v0.77.0
+    release: v0.78.0
     description: "Serves North Star O3 (summary; indicator unmoved; external corpus). A host-import harness lets the imports commands execute (266 not executed -> at most 60), and cm_wast_ratchet becomes a required check. It fails on any meld-invalid (6 -> 0) or no-trap (9 -> 0) row. Negative control: a planted no-trap row fails the check. The pass target (36 -> at least 150) was falsified at planning: the imports commands need a component runtime for async/stream/thread builtins (#638), so it moves to v0.72 with P3. Plan: docs/plans/v0.71.0.md, bet 3."
     links:
       - type: derives-from
@@ -4237,7 +4237,7 @@ artifacts:
     type: sw-req
     title: "Stretch: fused shapes that are refused today are implemented, halving the refusals"
     status: draft
-    release: v0.77.0
+    release: v0.78.0
     description: "Serves North Star O1/O5 (summaries, indirectly; indicators unmoved). Driven by the refusal-reason histogram (bet 2a): refused 316 -> at most 160, with wrong and accepts-invalid not rising. Kill: if no single cause accounts for at least 40% of refusals, re-plan from the histogram. Plan: docs/plans/v0.71.0.md, bet 2b."
     links:
       - type: derives-from
@@ -4250,7 +4250,7 @@ artifacts:
     type: sw-req
     title: "Stretch: meld ships as a signed WASI component whose output matches native meld byte for byte"
     status: draft
-    release: v0.77.0
+    release: v0.78.0
     description: "Toward North Star O5 (does not count: the indicator needs kiln execution, blocked on kiln's WASI gap). meld is built for wasm32-wasip2, fused by meld, signed by wsc and published as meld.wasm (#539). CI requires byte-identical --reproducible output against native meld over the fixture corpus. Negative control: a one-byte-altered output fails the job. Kill: no wasip2 build without forking a dependency, or a slowdown above 10x. Plan: docs/plans/v0.71.0.md, bet 5a. UPDATE 2026-11-27 (v0.72.0 cut, owner decision): moved to v0.73.0. Delivered so far: #698 builds meld-cli for wasm32-wasip2 and requires byte-identical --reproducible output against native meld (five fixtures and meld itself, with planted controls); #700 ships meld-<tag>-wasm32-wasip2.wasm as a cosign-signed release asset. Remaining: meld.wasm fused by meld and signed by wsc."
     links:
       - type: derives-from
@@ -4263,7 +4263,7 @@ artifacts:
     type: sw-req
     title: "Stretch: a required synth static-data gate runs on a meld-fused composite"
     status: draft
-    release: v0.77.0
+    release: v0.78.0
     description: "Seam gate with synth (#479); no O1 claim, since there is no hardware run. Precondition, checked first: the gale inputs are usable in public CI. The gate runs pinned synth's VCR-VER-003 validation on a fused gale composite. Negative control: the meld 0.62.0 composite must fail it. Plan: docs/plans/v0.71.0.md, bet 5b."
     links:
       - type: derives-from
@@ -4637,7 +4637,7 @@ artifacts:
   - id: SR-158
     type: sw-req
     title: "A flat bool, narrow-integer, flags or char result is lifted as lift_flat does before the caller sees it"
-    status: implemented
+    status: verified
     release: v0.77.0
     description: "When a fused cross-component call returns a single flat value, the adapter shall apply the Canonical ABI's lift_flat to it: bool becomes x != 0, u8 and u16 are masked to 8 and 16 bits, s8 and s16 are sign-extended from them, flags are masked to the declared labels, and a char outside the Unicode scalar values or a case index at or above the case count traps. Measured on main fe5790c (#599): a callee returning 2 / 300 / 65536 / 200 / 40000 for a bool / u8 / u16 / s8 / s16 result reached the fused caller unchanged under multi and shared memory, where the unfused component gives 1 / 44 / 0 / -56 / -25536. The adapter is never inlined away while it owes such a lift. Results of more than one flat value go through the return area, which #634 already checks. The case-index trap has no fixture yet."
     links:
@@ -4656,7 +4656,7 @@ artifacts:
   - id: SR-159
     type: sw-req
     title: "A single pure synchronous component fuses into a core module with one memory, no imports and its exports"
-    status: implemented
+    status: verified
     release: v0.77.0
     description: "A component with one memory, no imports and no async (zwinger-core's first fused artifact, #749) shall fuse under multi and shared memory into a core module with exactly one defined memory, no imports, and each world function exported under its own name with its core signature and unchanged behaviour: the shape synth compiles. The synth half is a manual measurement (meld 0.74.0 + synth 0.90.0: synth compile --cortex-m exits 0) until a synth gate runs in meld CI."
     links:
@@ -4675,7 +4675,7 @@ artifacts:
   - id: SR-160
     type: sw-req
     title: "Under --memory shared a live lowered-import trampoline to a residual import is replaced by a direct call when its table slot cannot change"
-    status: implemented
+    status: verified
     release: v0.77.0
     description: "When a component's lowered import is not wired to another input (the host provides it), wit-component's shim trampoline stays live: the guest calls it and it call_indirects through a constant table slot to the import. Under --memory shared meld shall retarget every direct call of such a trampoline to the slot's function when the trampoline forwards its params in order with no locals, the table is defined, not exported and never written by table.set/grow/fill/copy/init, exactly one active segment with a constant offset fills the slot, and the trampoline's, the target's and the call_indirect's types are equal. The trampoline's keep-alive export is then dropped as for a dead one. A trampoline named by ref.func or an element item keeps its identity. Found on the gust:hal 0.1.1 world (#729): write-bytes (list<u8>) went through the shim, and the shim leaked the export \"0\"."
     links:
@@ -4697,7 +4697,7 @@ artifacts:
   - id: SR-161
     type: sw-req
     title: "Under shared-memory address rebasing without --share-stack, each module's __stack_pointer moves with its data"
-    status: implemented
+    status: verified
     release: v0.77.0
     description: "When --memory shared rebases modules (--address-rebase or --pack-rebase) and --share-stack is off, meld shall write each rebased module's __stack_pointer initialiser as base + sp, so its shadow stack stays in the module's own region. It shall refuse a module whose stack top lies above its reserved region, and a module with a __stack_pointer global that is not a defined mutable i32 with a constant initialiser, instead of emitting overlapping stacks. Reported by cpetig (#755): meld v0.76.0 kept every initialiser unrebased, and on the door-first composition temp's 12 KiB stack covered door's and alert's data, giving wrong results at exit 0; jess measured the same overlap on the RT1176 cascade. The refusal paths have no fixture."
     links:

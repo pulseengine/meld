@@ -4,22 +4,29 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.77.0] - 2026-12-10
+
 ### Security
 
 - wasmtime, wasmtime-wasi and wasmtime-environ 50.0.3 -> 51.0.1 (cranelift 0.138.1) for RUSTSEC-2026-0633..0648 (memory corruption on component instantiation, Cranelift overflows, a table.grow segfault). They are dev-dependencies of meld-core only: the meld binaries do not link wasmtime, so the exposure was test and CI hosts.
+- serde_json 1.0.157 in every lockfile for RUSTSEC-2026-0649, -0650 and -0659 (#759). Lock-only.
+- The wasmtime CLI that CI and the release workflow install moves from 41.0.0 to 51.0.1, outside the 2026-12-04 advisory ranges; the release workflow runs it to check meld.wasm (#760).
+- serde, serde_core and serde_derive 1.0.229 -> 1.0.230 (1.0.229 was yanked). Lock-only.
 
 ### Fixed
 
 - Under `--memory shared --address-rebase` or `--pack-rebase` without `--share-stack`, each component's `__stack_pointer` now starts at its rebased address, so its shadow stack stays in its own region (#755, reported by cpetig). meld kept every stack pointer at its unrebased value, so a component placed above base 0 put its stack over other components' data: on cpetig's door-first composition the fused module returned wrong results from call 7, at exit 0. A stack meld cannot move soundly is now refused.
+- A flat `bool`, `u8`, `u16`, `s8`, `s16`, `flags` or `char` result is lifted as the Canonical ABI's `lift_flat` does before the fused caller sees it (#599). A callee returning 300 for a `u8` result gave the fused caller 300 under multi and shared memory, where the unfused component gives 44; likewise bool 2 -> 1, u16 65536 -> 0, s8 200 -> -56, s16 40000 -> -25536, and a `char` 0xD800 now traps as unfused. Params were fixed in v0.70.0 (#625); results that go through the return area were already checked.
 
 ### Added
 
 - Under `--memory shared`, a call to a host-provided import that wit-component routed through its shim (a trampoline doing `call_indirect` on a constant table slot) becomes a direct call to the import when the slot provably cannot change, and the shim's `"0"` keep-alive export is dropped (#729). On the gust:hal 0.1.1 world, `log.write-bytes` (`list<u8>`) went through the shim; the fused `run` now calls the import directly.
 - A test that a single pure synchronous component (one memory, no imports, no async) fuses into a core module with one memory, no imports and its exports unchanged, the shape synth compiles (#749, zwinger-core). Measured by hand: synth 0.90.0 compiles the fused module for Cortex-M.
 
-### Fixed
+### Changed
 
-- A flat `bool`, `u8`, `u16`, `s8`, `s16`, `flags` or `char` result is lifted as the Canonical ABI's `lift_flat` does before the fused caller sees it (#599). A callee returning 300 for a `u8` result gave the fused caller 300 under multi and shared memory, where the unfused component gives 44; likewise bool 2 -> 1, u16 65536 -> 0, s8 200 -> -56, s16 40000 -> -25536, and a `char` 0xD800 now traps as unfused. Params were fixed in v0.70.0 (#625); results that go through the return area were already checked.
+- `rivet validate` runs clean on the meld trace again: the 43 `cited-source` lists are now the schema's single mapping under `fields:` (#752), and the compliance report is generated with rivet 0.43.3 (#753).
+- The Rocq proofs job pins nixpkgs to f13cc22 (Rocq 9.3.0) instead of following nixos-unstable (#762).
 
 ## [0.76.0] - 2026-12-04
 
