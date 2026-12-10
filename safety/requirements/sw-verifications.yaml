@@ -2424,7 +2424,7 @@ artifacts:
   - id: SWV-168
     type: sw-verification
     title: "Verification of SR-158: flat results lifted as lift_flat does"
-    status: implemented
+    status: verified
     release: v0.77.0
     description: "meld-core/tests/abi_differential.rs a_flat_result_is_lifted_as_lift_flat_does runs the six issue599-result fixtures unfused (wasmtime) and fused under multi and shared memory and requires the same value or trap. The six fixtures are rows of the differential ledger outcomes.tsv (match, and match-trap for the char). Mutants: removing the post-call lift, or dropping it from the inline guard, fails the test."
     links:
@@ -2437,7 +2437,7 @@ artifacts:
   - id: SWV-169
     type: sw-verification
     title: "Verification of SR-159: a pure sync component fuses to the core shape synth compiles"
-    status: implemented
+    status: verified
     release: v0.77.0
     description: "meld-core/tests/pure_sync_core_749.rs fuses tests/fixtures/issue_749/pure_sync.wat under multi and shared memory, reads the output with wasmparser (core encoding, no imports, one memory, function exports exactly [add]), and runs add under wasmtime with no imports (2 + 3 = 5, i32::MAX + 1 wraps)."
     links:
@@ -2450,7 +2450,7 @@ artifacts:
   - id: SWV-170
     type: sw-verification
     title: "Verification of SR-160: live import trampolines devirtualized under --memory shared"
-    status: implemented
+    status: verified
     release: v0.77.0
     description: "meld-core/tests/gust_hal_residual_729.rs fuses tests/fixtures/issue_729/gust_hal_011.wasm (clang + wit-component 1.263.0, gust:hal 0.1.1 world) under shared memory, checks the import set (four functions, nothing else), the export set (no \"0\") and that run has no call_indirect, then runs run under wasmtime with host imports and compares with the multi-memory output (same 15 and the same bytes). meld-core/tests/mcu_dissolve.rs checks the positive case on a hand-built module and six negative controls. Mutants: disabling the retarget fails the first; dropping the table-stability check fails the second."
     links:
@@ -2463,7 +2463,7 @@ artifacts:
   - id: SWV-171
     type: sw-verification
     title: "Verification of SR-161: stack pointers rebased with their components"
-    status: implemented
+    status: verified
     release: v0.77.0
     description: "meld-core/tests/stack_pointer_rebase_755.rs fuses cpetig's two compositions (tests/fixtures/issue_755, copied from cpetig/wasm-embedded 62f7ea6) under --memory shared --pack-rebase and checks the stack-pointer initialisers (door-first 2048/18544/29232, temp-first 12288/24000/29232), then runs 30,000 deterministic calls on the composed component (wasmtime component model) and the fused module, with and without --share-stack, and requires identical results. Control: without the rebase, door-first diverges at call 7 (Door(true, 558))."
     links:
