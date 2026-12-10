@@ -109,3 +109,16 @@ fn a_list_of_strings_does_not_vouch_for_the_list_next_to_it_with_a_string_result
 fn a_list_of_records_holding_a_string_alone_is_refused_or_right() {
     check("issue600-list-record-string-u32", 2652877036, false);
 }
+
+/// A string next to a nested list of numbers. The string routes the call to
+/// the transcoding copy step, whose type walk did not follow the inner lists,
+/// so their buffers reached the callee as caller pointers: fused --memory
+/// multi gave 66000 (depth 2, unfused 63554015) and 0 (depth 3, unfused 16)
+/// at 2d928b3, an earlier head of this change. main (c472fb2) refused both.
+// rivet: verifies SR-173
+// rivet: verifies SWV-183
+#[test]
+fn a_nested_list_next_to_a_string_is_not_forwarded_raw() {
+    check("issue600-string-and-list-list-u32", 63554015, false);
+    check("issue600-string-and-list3-u32", 16, false);
+}

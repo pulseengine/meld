@@ -10143,10 +10143,10 @@ impl FactStyleGenerator {
         if !options.inner_resource_fixups.is_empty() {
             return Some("a list parameter holds resource handles");
         }
-        // The route here compared encodings that default to utf8 when the
-        // resolver found no canonical options for a side; the emitters and
-        // the guard read the undefaulted ones and, with one missing, would
-        // copy every string untranscoded.
+        // The copy step reads the resolver's encodings, not the utf8 default
+        // the route compared: with one side untraced (`None`: no canon lift or
+        // lower matched, which is not the same as an absent option, which the
+        // parser already reads as utf8) every string would be copied as it is.
         if r.caller_encoding.is_none() || r.callee_encoding.is_none() {
             return Some("the string encoding of one side of the call is unknown");
         }
@@ -10327,19 +10327,6 @@ impl FactStyleGenerator {
             && r.params_area_byte_size.is_some()
         {
             return Err(Self::spilled_params_transcode_refusal(site, options));
-        }
-        // The encodings compared here default to utf8 when the resolver found
-        // no canonical options for a side. That is a guess about which bytes
-        // the strings hold; with exactly one side unknown the guess decides
-        // whether and how a string is transcoded.
-        if options.caller_string_encoding != options.callee_string_encoding
-            && (r.caller_encoding.is_none() || r.callee_encoding.is_none())
-        {
-            return Err(Self::untranscoded_shape_refusal(
-                site,
-                options,
-                "the string encoding of one side of the call is unknown",
-            ));
         }
         // `param_wit_types` has one entry per UNCONDITIONAL (ptr, len) pair, so
         // it cannot see a string behind an option, result or variant
