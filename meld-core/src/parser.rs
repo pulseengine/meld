@@ -287,6 +287,23 @@ pub struct ParsedComponent {
     /// `instance_type_exports`, which has no entry for such types.
     pub instance_type_p3: std::collections::HashMap<(u32, String), P3Search>,
 
+    /// SR-174: functions exported by *instance types*, keyed like
+    /// `instance_type_exports`. Every type reference is substituted within
+    /// the instance type's own index space when captured, as for value types,
+    /// so no local index escapes into this component's namespace; the one
+    /// exception is a handle (`own` / `borrow`), whose index stays local and
+    /// names an entry of [`Self::instance_type_resources`] under the same
+    /// instance type. `Err` states why the signature does not resolve within
+    /// the instance type (an outer alias, say): a host must then be told the
+    /// import is undescribed, never handed a guess (#393).
+    pub instance_type_funcs:
+        std::collections::HashMap<(u32, String), std::result::Result<InstanceTypeFunc, String>>,
+
+    /// SR-174: `(instance type index, local type index) -> export name` for
+    /// each `(export "file" (type (sub resource)))` an instance type declares,
+    /// so a handle in [`Self::instance_type_funcs`] can name its resource.
+    pub instance_type_resources: std::collections::HashMap<(u32, u32), String>,
+
     /// Component-level aliases (from `ComponentAliasSection`)
     pub component_aliases: Vec<ComponentAliasEntry>,
 
@@ -490,6 +507,15 @@ pub struct GlobalType {
     /// Raw init expression bytes (without trailing End opcode).
     /// Empty for imported globals which have no initializer.
     pub init_expr_bytes: Vec<u8>,
+}
+
+/// SR-174: a function an instance type exports. Type references are already
+/// substituted within the instance type; handles keep the instance-local index
+/// of their resource (see `ParsedComponent::instance_type_resources`).
+#[derive(Debug, Clone)]
+pub struct InstanceTypeFunc {
+    pub params: Vec<(String, ComponentValType)>,
+    pub result: Option<ComponentValType>,
 }
 
 /// Component-level import
@@ -708,6 +734,10 @@ pub struct CanonicalOptions {
     pub post_return: Option<u32>,
     pub async_: bool,
     pub callback: Option<u32>,
+    /// SR-174: canonical options this parser recognises but meld does not
+    /// model (`core-type`, `gc`). A consumer that must describe the option
+    /// set completely refuses to when this is non-empty.
+    pub unmodeled: Vec<&'static str>,
 }
 
 impl Default for CanonicalOptions {
@@ -719,6 +749,7 @@ impl Default for CanonicalOptions {
             post_return: None,
             async_: false,
             callback: None,
+            unmodeled: Vec::new(),
         }
     }
 }
@@ -1046,6 +1077,8 @@ impl ComponentParser {
             sub_components: Vec::new(),
             instance_type_exports: std::collections::HashMap::new(),
             instance_type_p3: Default::default(),
+            instance_type_funcs: Default::default(),
+            instance_type_resources: Default::default(),
             component_aliases: Vec::new(),
             component_instances: Vec::new(),
             core_entity_order: Vec::new(),
@@ -1392,6 +1425,12 @@ impl ComponentParser {
                             // #666: the same index space, for streams and
                             // futures. It must grow with every push to `local`.
                             let mut local_p3: Vec<P3Search> = Vec::new();
+                            // SR-174: function types declared in this instance type,
+                            // by local type index, substituted like value types.
+                            let mut local_funcs: std::collections::HashMap<
+                                u32,
+                                std::result::Result<InstanceTypeFunc, String>,
+                            > = std::collections::HashMap::new();
                             for decl in decls.iter() {
                                 match decl {
                                     wasmparser::InstanceTypeDeclaration::Type(t) => {
@@ -1426,9 +1465,38 @@ impl ComponentParser {
                                             }
                                             _ => None,
                                         };
+                                        if let wasmparser::ComponentType::Func(ft) = t {
+                                            local_funcs.insert(
+                                                local.len() as u32,
+                                                instance_local_func(ft, &local),
+                                            );
+                                        }
                                         local.push(resolved);
                                     }
                                     wasmparser::InstanceTypeDeclaration::Export { name, ty } => {
+                                        // SR-174: a function export names a local
+                                        // function type; it allocates no type index.
+                                        if let wasmparser::ComponentTypeRef::Func(f) = ty {
+                                            component.instance_type_funcs.insert(
+                                                (ty_idx, plain_extern_name(name)?.to_string()),
+                                                local_funcs.get(f).cloned().unwrap_or_else(|| {
+                                                    Err(format!(
+                                                        "its function type (local type {f}) \
+                                                         is not a function type declared in \
+                                                         the instance type"
+                                                    ))
+                                                }),
+                                            );
+                                        }
+                                        if let wasmparser::ComponentTypeRef::Type(
+                                            wasmparser::TypeBounds::SubResource,
+                                        ) = ty
+                                        {
+                                            component.instance_type_resources.insert(
+                                                (ty_idx, local.len() as u32),
+                                                plain_extern_name(name)?.to_string(),
+                                            );
+                                        }
                                         // `(export (;1;) "torque-setpoint" (type (eq 0)))` — the
                                         // bound names an earlier local type. NOTE the index on the
                                         // export ITSELF: a type export allocates a local type index
@@ -1897,6 +1965,43 @@ impl Default for ComponentParser {
 ///
 /// `local` holds entries that were themselves substituted when pushed, so this
 /// never needs to recurse through a `Type` twice.
+/// SR-174: a function type declared in an instance type, with every type
+/// reference substituted within that instance type (see
+/// [`resolve_within_instance_local`]). `Err` names the first parameter or the
+/// result that does not resolve there, typically because it reaches an outer
+/// alias (a WIT `use` across interfaces), which is recorded as a hole.
+fn instance_local_func(
+    ft: &wasmparser::ComponentFuncType<'_>,
+    local: &[Option<ComponentValType>],
+) -> std::result::Result<InstanceTypeFunc, String> {
+    let mut params = Vec::with_capacity(ft.params.len());
+    for (name, ty) in ft.params.iter() {
+        let v = convert_wp_component_val_type(ty);
+        let resolved = resolve_within_instance_local(&v, local).ok_or_else(|| {
+            format!(
+                "parameter `{name}` has a type that does not resolve within the instance type \
+                 (an outer alias such as a WIT `use` across interfaces, or a type meld does not \
+                 record)"
+            )
+        })?;
+        params.push((name.to_string(), resolved));
+    }
+    let result = match &ft.result {
+        Some(ty) => Some(
+            resolve_within_instance_local(&convert_wp_component_val_type(ty), local).ok_or_else(
+                || {
+                    "the result type does not resolve within the instance type (an outer \
+                     alias such as a WIT `use` across interfaces, or a type meld does not \
+                     record)"
+                        .to_string()
+                },
+            )?,
+        ),
+        None => None,
+    };
+    Ok(InstanceTypeFunc { params, result })
+}
+
 fn resolve_within_instance_local(
     ty: &ComponentValType,
     local: &[Option<ComponentValType>],
@@ -1966,6 +2071,8 @@ impl ParsedComponent {
             sub_components: Vec::new(),
             instance_type_exports: std::collections::HashMap::new(),
             instance_type_p3: Default::default(),
+            instance_type_funcs: Default::default(),
+            instance_type_resources: Default::default(),
             component_aliases: Vec::new(),
             component_instances: Vec::new(),
             core_entity_order: Vec::new(),
@@ -5034,8 +5141,8 @@ fn convert_canonical_options(
             wasmparser::CanonicalOption::Callback(idx) => {
                 result.callback = Some(*idx);
             }
-            wasmparser::CanonicalOption::CoreType(_) => {}
-            wasmparser::CanonicalOption::Gc => {}
+            wasmparser::CanonicalOption::CoreType(_) => result.unmodeled.push("core-type"),
+            wasmparser::CanonicalOption::Gc => result.unmodeled.push("gc"),
         }
     }
     result
@@ -5726,6 +5833,8 @@ mod tests {
             sub_components: vec![],
             instance_type_exports: Default::default(),
             instance_type_p3: Default::default(),
+            instance_type_funcs: Default::default(),
+            instance_type_resources: Default::default(),
             component_aliases: vec![],
             component_instances: vec![],
             core_entity_order: vec![],
@@ -7434,6 +7543,8 @@ mod tests {
             sub_components: vec![],
             instance_type_exports: Default::default(),
             instance_type_p3: Default::default(),
+            instance_type_funcs: Default::default(),
+            instance_type_resources: Default::default(),
             component_aliases: vec![],
             component_instances: vec![],
             core_entity_order: vec![],

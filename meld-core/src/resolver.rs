@@ -875,16 +875,31 @@ pub fn core_func_sources(component: &ParsedComponent) -> HashMap<u32, (usize, St
 pub fn core_lower_options(
     component: &ParsedComponent,
 ) -> HashMap<u32, crate::parser::CanonicalOptions> {
+    core_lower_entries(component)
+        .into_iter()
+        .map(|(core_func, (_, options))| (core_func, options))
+        .collect()
+}
+
+/// SR-174: like [`core_lower_options`], but also returns the component
+/// function index each `canon lower` lowers, so a consumer can find the
+/// lowered function's type. Same walk over `core_entity_order`, so the two
+/// can never number core functions differently.
+pub fn core_lower_entries(
+    component: &ParsedComponent,
+) -> HashMap<u32, (u32, crate::parser::CanonicalOptions)> {
     use crate::parser::{CanonicalEntry, ComponentAliasEntry, CoreEntityDef};
     let mut out = HashMap::new();
     let mut func_idx = 0u32;
     for def in &component.core_entity_order {
         match def {
             CoreEntityDef::CanonicalFunction(canon_idx) => {
-                if let Some(CanonicalEntry::Lower { options, .. }) =
-                    component.canonical_functions.get(*canon_idx)
+                if let Some(CanonicalEntry::Lower {
+                    func_index,
+                    options,
+                }) = component.canonical_functions.get(*canon_idx)
                 {
-                    out.insert(func_idx, options.clone());
+                    out.insert(func_idx, (*func_index, options.clone()));
                 }
                 func_idx += 1;
             }
@@ -6613,6 +6628,8 @@ mod tests {
             sub_components: Vec::new(),
             instance_type_exports: Default::default(),
             instance_type_p3: Default::default(),
+            instance_type_funcs: Default::default(),
+            instance_type_resources: Default::default(),
             component_aliases: Vec::new(),
             component_instances: Vec::new(),
             core_entity_order: Vec::new(),
