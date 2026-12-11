@@ -2525,3 +2525,17 @@ artifacts:
       created-by: ai-assisted
       model: claude-fable-5-2
       timestamp: 2026-12-08T16:00:00Z
+
+  - id: SWV-184
+    type: sw-verification
+    title: "Verification of SR-174: residual imports are described in meld.signature-manifest, checked against the emitted bytes, the import map and a wasmtime host"
+    status: implemented
+    release: v0.78.0
+    description: "meld-core/tests/manifest_imports_174.rs fuses two inline components under multi and shared memory. API imports test:host/api@0.1.0 with a resource, a record with a string, echo(string) -> string, sum(list<u32>) -> u32, weigh(record) -> u32, check(bool) -> result<string, u32>, pair(u32) -> tuple<u32, u32> and reopen(borrow) -> own. each_residual_import_is_described_from_the_emitted_bytes requires one entry per residual function import, with core equal to an independent parse of the emitted import section and flat counts and retptr equal to a flattening the test performs itself from a hand-written WIT tree. canonical_options_are_the_import_map_answer requires memory, string_encoding and realloc to equal the --emit-import-map entry for the same import and to name real exports. an_unresolvable_import_type_is_omitted_with_a_reason uses OUTER, where get returns a record used through an outer alias: get is in omitted_imports with a reason and plain, the control, is described. imports_keys_are_always_serialized_under_version_1 and export_entries_are_unchanged pin VERSION 1 and the export entries. a_host_built_from_the_entry_gives_the_unfused_answer builds wasmtime host functions from the manifest entries alone and requires run-echo, run-sum and run-pair to give the answer wasmtime's component model gives for the unfused component, under both strategies. All 6 tests pass. Negative controls, each observed on 2026-12-12: retptr negated in the entry fails the bytes test and the host run (2 of 6 fail); realloc replaced by the memory's export name fails the import-map test and the host run (2 of 6 fail)."
+    links:
+      - type: verifies
+        target: SR-174
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-12T12:00:00Z
