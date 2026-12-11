@@ -4812,3 +4812,33 @@ artifacts:
       created-by: ai-assisted
       model: claude-fable-5-2
       timestamp: 2026-12-08T16:00:00Z
+  - id: SR-174
+    type: sw-req
+    title: "A fused module can state how a host serves each import it leaves unresolved"
+    status: draft
+    release: v0.78.0
+    description: "When meld emits the meld.signature-manifest section (SR-80), the manifest shall also describe, per function import the fused module leaves for the host (a residual import, such as an embedder interface like kapsel:shell/host@0.1.0), in an additive `imports` list beside `exports` under manifest VERSION 1 (a VERSION 2 would make every released kiln refuse every manifest): the core import's module and field names, the interface name as the component imported it (package/interface@version, without meld's $N suffix) and the function name, the WIT signature of the component-level function the guest lowered with every named type resolved inline to its structure, own or borrow and the resource type for each handle, the core signature read back from the emitted module's import section, the flattened parameter and result counts, and the canonical options the guest's lowering used: which exported memory the host reads arguments from and writes results to, the string encoding, the exported allocator the host must call to place results in guest memory, whether results come back through a return pointer the guest passes as the last core parameter, and whether the lower is async (P3) with its callback. A lower option meld does not model is a reason to list the import rather than describe it. The core signature shall be read back from the emitted bytes, not derived from the WIT, for the same cross-check reason as SR-80. An import whose WIT types do not fully resolve, or whose memory or allocator is not exported by the fused module, shall be listed with a stated reason rather than described by a guess. The memory, encoding and allocator shall come from the same per-import lower resolution that `--emit-import-map` (#513, map version 2) reports (`MergedModule::import_lower_sites`), so the embedded entry and the sidecar map cannot disagree for one import; the map already carries those three but no WIT or core signature, no flattened counts and no return-pointer flag, and it is a sidecar file rather than a section of the module. Today the manifest reads the import section only to count function indices; kiln, serving an embedder's host interface on its host_call seam, refuses a fused kapsel plan with 8 unresolved imports because the fused output carries core signatures only, and decoding the Canonical ABI by hand on the host side is what the manifest exists to prevent (seam meld-kiln/import-types; kiln v0.11.0)."
+    links:
+      - type: derives-from
+        target: SYS-4
+      - type: refines
+        target: SR-80
+    fields:
+      verification-criteria: >
+        Fails if, for a fused fixture with residual host imports that take
+        and return strings, lists and records, an import entry's core
+        signature differs from the emitted import section, its flattened
+        counts or return-pointer flag differ from the Canonical ABI
+        reference flattening of its WIT signature, its memory, encoding or
+        allocator differ from the canonical options of the guest's lower,
+        or they differ from the --emit-import-map entry for the same
+        import, or a host built from the entry alone (lifting arguments from the
+        named memory, lowering results through the named allocator) gives
+        a result different from the same component run unfused under
+        wasmtime with the same host function; or if an import with an
+        unresolvable type or an unexported memory or allocator is
+        described rather than listed with a reason.
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-5
+      timestamp: 2026-12-11T13:30:00Z
