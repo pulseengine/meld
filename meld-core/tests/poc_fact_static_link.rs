@@ -10,7 +10,9 @@
 //! The `abi_diff` fixtures then compare three runs: unfused on wasmtime (the
 //! reference), this link, and meld.
 //!
-//! Scope: synchronous calls, 32-bit memories, no resources, no host imports.
+//! Scope of that link: synchronous calls, 32-bit memories, no resources, no
+//! host imports. For async calls the same linker leaves FACT's async intrinsics
+//! and the P3 built-ins as host imports, served here by `mini_rt`.
 //! Anything else is an `Err` naming what is missing, never a guess.
 //!
 //! Test-only, as ADR-8 requires: nothing here reaches meld's output.
@@ -89,6 +91,9 @@ struct Linker {
     code: wasm_encoder::CodeSection,
     data: wasm_encoder::DataSection,
     n_types: u32,
+    /// Functions left to the host (async only); they precede all others.
+    imports: wasm_encoder::ImportSection,
+    exports: wasm_encoder::ExportSection,
 }
 
 impl Linker {
@@ -131,7 +136,11 @@ impl Linker {
                     }
                 }
                 Payload::FunctionSection(r) => {
-                    extend(&mut m.funcs, self.funcs.len(), r.count());
+                    extend(
+                        &mut m.funcs,
+                        self.imports.len() + self.funcs.len(),
+                        r.count(),
+                    );
                 }
                 Payload::TableSection(r) => extend(&mut m.tables, self.tables.len(), r.count()),
                 Payload::MemorySection(r) => {
@@ -143,6 +152,20 @@ impl Linker {
                 Payload::TagSection(_) => return Err("unsupported: tags".into()),
                 Payload::StartSection { .. } => return Err("unsupported: start function".into()),
                 _ => {}
+            }
+        }
+
+        // An export declares its function for `ref.func`, which FACT's async
+        // adapters use. The linked module drops the exports, so declare them.
+        let mut exported = Vec::new();
+        for p in &payloads {
+            if let Payload::ExportSection(r) = p {
+                for e in r.clone() {
+                    let e = e.map_err(|e| err(&e))?;
+                    if e.kind == ExternalKind::Func {
+                        exported.push(m.funcs[e.index as usize]);
+                    }
+                }
             }
         }
 
@@ -159,6 +182,10 @@ impl Linker {
                 _ => Ok(()),
             }
             .map_err(|e| err(&e))?;
+        }
+        if !self.imports.is_empty() && !exported.is_empty() {
+            self.elems
+                .declared(wasm_encoder::Elements::Functions(exported.into()));
         }
         Ok(m)
     }
@@ -179,19 +206,22 @@ impl Linker {
         Err("helper: no export".into())
     }
 
-    fn finish(self, run: u32) -> Vec<u8> {
-        let mut exports = wasm_encoder::ExportSection::new();
-        exports.export("run", wasm_encoder::ExportKind::Func, run);
+    fn finish(mut self, run: u32) -> Vec<u8> {
+        self.exports
+            .export("run", wasm_encoder::ExportKind::Func, run);
         let data_count = wasm_encoder::DataCountSection {
             count: self.data.len(),
         };
         let mut out = wasm_encoder::Module::new();
-        out.section(&self.types)
-            .section(&self.funcs)
+        out.section(&self.types);
+        if !self.imports.is_empty() {
+            out.section(&self.imports);
+        }
+        out.section(&self.funcs)
             .section(&self.tables)
             .section(&self.memories)
             .section(&self.globals)
-            .section(&exports)
+            .section(&self.exports)
             .section(&self.elems)
             .section(&data_count)
             .section(&self.code)
@@ -431,6 +461,7 @@ struct Link<'a, 'd> {
     instances: Vec<(StaticModuleIndex, Maps)>,
     memories: HashMap<u32, CoreDef>,
     helpers: HashMap<CoreDef, u32>,
+    callbacks: HashMap<u32, CoreDef>,
 }
 
 impl Link<'_, '_> {
@@ -498,7 +529,7 @@ fn variant(v: &impl std::fmt::Debug) -> String {
 fn translate<R>(
     bytes: &[u8],
     concurrency: bool,
-    f: impl FnOnce(&ComponentTranslation, &Modules<'_>) -> Result<R, String>,
+    f: impl FnOnce(&ComponentTranslation, &Modules<'_>, &ComponentTypesBuilder) -> Result<R, String>,
 ) -> Result<R, String> {
     let mut validator = Validator::new_with_features(WasmFeatures::all());
     let mut types = ComponentTypesBuilder::new(&validator);
@@ -508,12 +539,31 @@ fn translate<R>(
     let (t, modules) = Translator::new(&tunables, &mut validator, &mut types, &scope)
         .translate(bytes)
         .map_err(|e| format!("translate: {e:#}"))?;
-    f(&t, &modules)
+    f(&t, &modules, &types)
+}
+
+/// What the host must know about one imported function besides its arguments.
+#[derive(Debug, Clone, Default)]
+struct HostImport {
+    /// The trampoline's or intrinsic's variant name.
+    kind: String,
+    /// Linked memory the built-in reads or writes (exported as `mem<i>`).
+    memory: Option<u32>,
+    /// Stream or future element size.
+    elem: usize,
+    /// The callee's callback (exported as `cb<i>`).
+    callback: Option<u32>,
 }
 
 /// Fuse `bytes` into one import-free core module exporting `run`.
 fn link(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    translate(bytes, false, |t, modules| {
+    link_with(bytes, false).map(|(m, _)| m)
+}
+
+/// With `host`, trampolines without a wasm helper become imports
+/// `host.<i>`, described by the returned list.
+fn link_with(bytes: &[u8], host: bool) -> Result<(Vec<u8>, Vec<HostImport>), String> {
+    translate(bytes, host, |t, modules, types| {
         let mut l = Link {
             t,
             modules,
@@ -521,7 +571,12 @@ fn link(bytes: &[u8]) -> Result<Vec<u8>, String> {
             instances: Vec::new(),
             memories: HashMap::new(),
             helpers: HashMap::new(),
+            callbacks: HashMap::new(),
         };
+        let mut host_defs = Vec::new();
+        if host {
+            host_imports(&mut l, &mut host_defs);
+        }
         for init in &t.component.initializers {
             match init {
                 GlobalInitializer::InstantiateModule(InstantiateModule::Static(m, args), _) => {
@@ -538,6 +593,11 @@ fn link(bytes: &[u8]) -> Result<Vec<u8>, String> {
                     );
                     l.memories.insert(e.index.as_u32(), def);
                 }
+                GlobalInitializer::ExtractCallback(e) if host => {
+                    l.callbacks
+                        .insert(e.index.as_u32(), e.def.clone_panic_on_oom());
+                }
+                GlobalInitializer::Resource(_) if host => {}
                 // Already core definitions: nothing to do at link time.
                 GlobalInitializer::ExtractRealloc(_) | GlobalInitializer::ExtractPostReturn(_) => {}
                 other => return Err(format!("unsupported: {}", variant(other))),
@@ -553,7 +613,136 @@ fn link(bytes: &[u8]) -> Result<Vec<u8>, String> {
             return Err("`run` is not a function".into());
         };
         let run = l.resolve(func)?;
-        Ok(l.linker.finish(run))
+        let mut info = Vec::new();
+        for (i, def) in host_defs.iter().enumerate() {
+            info.push(describe(&mut l, types, def)?);
+            if let Some(cb) = info[i].callback {
+                let name = format!("cb{i}");
+                l.linker
+                    .exports
+                    .export(&name, wasm_encoder::ExportKind::Func, cb);
+            }
+        }
+        if host {
+            for m in 0..l.linker.memories.len() {
+                l.linker
+                    .exports
+                    .export(&format!("mem{m}"), wasm_encoder::ExportKind::Memory, m);
+            }
+        }
+        Ok((l.linker.finish(run), info))
+    })
+}
+
+/// Declare one import per trampoline that has no wasm helper. This runs
+/// before anything is linked, because imports come first in the index space.
+fn host_imports(l: &mut Link<'_, '_>, defs: &mut Vec<CoreDef>) {
+    for init in &l.t.component.initializers {
+        let GlobalInitializer::InstantiateModule(InstantiateModule::Static(m, args), _) = init
+        else {
+            continue;
+        };
+        let mut sigs: Vec<wasmparser::FuncType> = Vec::new();
+        let mut args = args.iter();
+        for p in Parser::new(0).parse_all(l.modules[*m].wasm) {
+            match p.unwrap() {
+                Payload::TypeSection(r) => {
+                    sigs = r
+                        .into_iter_err_on_gc_types()
+                        .collect::<Result<_, _>>()
+                        .unwrap()
+                }
+                Payload::ImportSection(r) => {
+                    for import in r.into_imports() {
+                        let (import, def) = (import.unwrap(), args.next().unwrap());
+                        let wants_host = match def {
+                            CoreDef::UnsafeIntrinsic(_) => true,
+                            CoreDef::Trampoline(i) => !matches!(
+                                l.t.trampolines[*i],
+                                Trampoline::Trap(_)
+                                    | Trampoline::HostcallFuel
+                                    | Trampoline::Transcoder { .. }
+                            ),
+                            _ => false,
+                        };
+                        let TypeRef::Func(ty) = import.ty else {
+                            continue;
+                        };
+                        if !wants_host || l.helpers.contains_key(def) {
+                            continue;
+                        }
+                        let mut m = Maps::default();
+                        let sig = m.func_type(sigs[ty as usize].clone()).unwrap();
+                        l.linker.types.ty().func_type(&sig);
+                        let index = l.linker.imports.len();
+                        l.linker.imports.import(
+                            "host",
+                            &index.to_string(),
+                            wasm_encoder::EntityType::Function(l.linker.n_types),
+                        );
+                        l.linker.n_types += 1;
+                        l.helpers.insert(def.clone_panic_on_oom(), index);
+                        defs.push(def.clone_panic_on_oom());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+fn describe(
+    l: &mut Link<'_, '_>,
+    types: &ComponentTypesBuilder,
+    def: &CoreDef,
+) -> Result<HostImport, String> {
+    let t = match def {
+        CoreDef::Trampoline(i) => &l.t.trampolines[*i],
+        CoreDef::UnsafeIntrinsic(i) => {
+            return Ok(HostImport {
+                kind: format!("{i:?}"),
+                ..HostImport::default()
+            });
+        }
+        _ => unreachable!(),
+    };
+    let size = |payload: Option<wasmtime_environ::component::InterfaceType>| {
+        payload.map_or(0, |p| types.canonical_abi(&p).size32 as usize)
+    };
+    let (options, elem) = match t {
+        Trampoline::StreamRead { ty, options, .. }
+        | Trampoline::StreamWrite { ty, options, .. } => {
+            (Some(*options), size(types[types[*ty].ty].payload))
+        }
+        Trampoline::FutureRead { ty, options, .. }
+        | Trampoline::FutureWrite { ty, options, .. } => {
+            (Some(*options), size(types[types[*ty].ty].payload))
+        }
+        Trampoline::WaitableSetWait { options, .. }
+        | Trampoline::WaitableSetPoll { options, .. } => (Some(*options), 0),
+        _ => (None, 0),
+    };
+    let memory = match options.and_then(|o| l.t.component.options[o].memory()) {
+        Some(m) => {
+            let def = l.memories[&m.as_u32()].clone_panic_on_oom();
+            Some(l.resolve(&def)?)
+        }
+        None => None,
+    };
+    let callback = match t {
+        Trampoline::StartCall {
+            callback: Some(c), ..
+        } => {
+            let def = l.callbacks[&c.as_u32()].clone_panic_on_oom();
+            Some(l.resolve(&def)?)
+        }
+        _ => None,
+    };
+    Ok(HostImport {
+        kind: variant(t),
+        memory,
+        elem,
+        callback,
     })
 }
 
@@ -715,12 +904,12 @@ fn census_of_fact_host_intrinsics() {
             continue;
         }
         let bytes = std::fs::read(&p).unwrap();
-        let needs = translate(&bytes, true, |_, m| Ok(fact_needs(m))).unwrap();
+        let needs = translate(&bytes, true, |_, m, _| Ok(fact_needs(m))).unwrap();
         if needs.is_empty() {
             continue;
         }
         if !needs.contains("sync/[prepare-call]") {
-            off.push(translate(&bytes, false, |_, m| Ok(fact_needs(m))).unwrap());
+            off.push(translate(&bytes, false, |_, m, _| Ok(fact_needs(m))).unwrap());
         }
         on.push(needs);
     }
@@ -756,4 +945,477 @@ fn census_of_fact_host_intrinsics() {
         }
     }
     assert!(on.len() > 50, "the corpus went missing");
+}
+
+// ---------------------------------------------------------------------------
+// Async: the same link, with a small task runtime as host imports.
+// ---------------------------------------------------------------------------
+
+/// A minimal single-threaded task runtime behind FACT's `prepare-call` and
+/// `start-call` and the P3 built-ins, with ONE handle table for the module.
+///
+/// No fibers: a callee must use the callback ABI. A blocking wait runs other
+/// tasks' callbacks on top of the waiter's stack, so two tasks that both block
+/// synchronously and wait for each other report a deadlock. Cancellation,
+/// backpressure and error contexts are not implemented and trap.
+mod mini_rt {
+    use super::HostImport;
+    use std::collections::{BTreeMap, VecDeque};
+    use wasmtime::{Caller, Extern, Func, Result, Val, bail, format_err};
+
+    const BLOCKED: i32 = -1;
+    const SUBTASK: i32 = 1;
+    const STARTED: i32 = 1;
+    const RETURNED: i32 = 2;
+    const DROPPED: i32 = 1;
+
+    #[derive(Default)]
+    pub struct Rt {
+        next: i32,
+        tasks: Vec<Task>,
+        current: Vec<usize>,
+        /// `context.get`/`context.set` slots of the running task.
+        context: [i32; 2],
+        /// Waitable -> its set, and its undelivered events.
+        joined: BTreeMap<i32, i32>,
+        events: BTreeMap<i32, VecDeque<(i32, i32)>>,
+        reps: BTreeMap<i32, i32>,
+        pipes: Vec<Pipe>,
+        /// Stream or future end -> (pipe, is the writable end).
+        ends: BTreeMap<i32, (usize, bool)>,
+        /// How often a task suspended: proves the async path really ran.
+        pub suspensions: usize,
+    }
+
+    struct Task {
+        start: Func,
+        ret: Func,
+        params: Vec<Val>,
+        /// Appended to the results when they go back through memory.
+        retptr: Option<Val>,
+        callback: Option<Func>,
+        state: State,
+        subtask: Option<i32>,
+        returned: bool,
+        sync_result: Vec<Val>,
+        /// The task's context slots (swapped with `Rt::context` while it runs).
+        context: [i32; 2],
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum State {
+        Running,
+        Yielded,
+        Waiting(i32),
+        Done,
+    }
+
+    #[derive(Default)]
+    struct Pipe {
+        /// The end that is waiting: (is the writable end, memory, ptr, count).
+        pending: Option<(bool, u32, usize, usize)>,
+        handles: [i32; 2],
+        closed: bool,
+    }
+
+    impl Rt {
+        /// Make `task` current. Call again with `None` to go back.
+        fn switch(&mut self, task: Option<usize>) {
+            if let Some(t) = task {
+                self.current.push(t);
+            }
+            let t = *self.current.last().unwrap();
+            std::mem::swap(&mut self.context, &mut self.tasks[t].context);
+            if task.is_none() {
+                self.current.pop();
+            }
+        }
+        fn handle(&mut self) -> i32 {
+            self.next += 1;
+            self.next
+        }
+        fn event_in(&mut self, set: i32) -> Option<(i32, i32, i32)> {
+            let w = *self
+                .joined
+                .iter()
+                .find(|(w, s)| **s == set && self.events.get(w).is_some_and(|q| !q.is_empty()))?
+                .0;
+            let (code, payload) = self.events.get_mut(&w)?.pop_front()?;
+            Some((code, w, payload))
+        }
+        fn notify(&mut self, waitable: i32, code: i32, payload: i32) {
+            self.events
+                .entry(waitable)
+                .or_default()
+                .push_back((code, payload));
+        }
+    }
+
+    type C<'a> = Caller<'a, Rt>;
+
+    fn call(c: &mut C<'_>, f: Func, args: &[Val]) -> Result<Vec<Val>> {
+        let mut out = vec![Val::I32(0); f.ty(&*c).results().len()];
+        f.call(&mut *c, args, &mut out)?;
+        Ok(out)
+    }
+
+    fn memory(c: &mut C<'_>, i: u32) -> wasmtime::Memory {
+        match c.get_export(&format!("mem{i}")) {
+            Some(Extern::Memory(m)) => m,
+            _ => unreachable!(),
+        }
+    }
+
+    /// Act on the packed code an async-lifted export or callback returned.
+    fn suspend(c: &mut C<'_>, task: usize, code: i32) -> Result<()> {
+        let rt = c.data_mut();
+        rt.suspensions += usize::from(code != 0);
+        rt.tasks[task].state = match code & 15 {
+            0 => State::Done,
+            1 => State::Yielded,
+            2 => State::Waiting(code >> 4),
+            other => bail!("callback code {other}"),
+        };
+        Ok(())
+    }
+
+    /// Run one ready task's callback. `false`: nothing can run.
+    fn step(c: &mut C<'_>) -> Result<bool> {
+        let rt = c.data_mut();
+        for i in 0..rt.tasks.len() {
+            let event = match rt.tasks[i].state {
+                State::Yielded => Some((0, 0, 0)),
+                State::Waiting(set) => rt.event_in(set),
+                _ => None,
+            };
+            let Some((code, w, payload)) = event else {
+                continue;
+            };
+            rt.tasks[i].state = State::Running;
+            rt.switch(Some(i));
+            let cb = rt.tasks[i].callback.unwrap();
+            let r = call(c, cb, &[code, w, payload].map(Val::I32))?;
+            c.data_mut().switch(None);
+            suspend(c, i, r[0].unwrap_i32())?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// The callee produced its result: copy it to the caller now.
+    fn task_return(c: &mut C<'_>, task: usize, results: &[Val]) -> Result<()> {
+        let t = &mut c.data_mut().tasks[task];
+        if std::mem::replace(&mut t.returned, true) {
+            bail!("task returned twice");
+        }
+        let args: Vec<Val> = results.iter().copied().chain(t.retptr).collect();
+        let ret = t.ret;
+        let out = call(c, ret, &args)?;
+        let rt = c.data_mut();
+        rt.tasks[task].sync_result = out;
+        if let Some(s) = rt.tasks[task].subtask {
+            rt.notify(s, SUBTASK, RETURNED);
+        }
+        Ok(())
+    }
+
+    fn prepare(c: &mut C<'_>, a: &[Val]) -> Result<()> {
+        let func = |v: &Val| *v.unwrap_funcref().unwrap();
+        let (start, ret) = (func(&a[0]), func(&a[1]));
+        // Some(n): a sync caller expecting n flat results.
+        let sync_results = match a[7].unwrap_i32() as u32 {
+            wasmtime_environ::component::PREPARE_ASYNC_NO_RESULT => None,
+            wasmtime_environ::component::PREPARE_ASYNC_WITH_RESULT => Some(u32::MAX),
+            n => Some(n),
+        };
+        let mut params = a[8..].to_vec();
+        let retptr = sync_results
+            .filter(|n| *n > 1)
+            .map(|_| params.pop().unwrap());
+        c.data_mut().tasks.push(Task {
+            start,
+            ret,
+            params,
+            retptr,
+            callback: None,
+            state: State::Running,
+            subtask: None,
+            returned: false,
+            sync_result: vec![],
+            context: [0; 2],
+        });
+        Ok(())
+    }
+
+    fn start(c: &mut C<'_>, a: &[Val], callback: Option<Func>, out: &mut [Val]) -> Result<()> {
+        let flags = a[3].unwrap_i32();
+        let callee = *a[0].unwrap_funcref().unwrap();
+        let id = c.data().tasks.len() - 1;
+        let t = &mut c.data_mut().tasks[id];
+        t.callback = callback;
+        let (copy_in, params) = (t.start, t.params.clone());
+        c.data_mut().switch(Some(id));
+        let args = call(c, copy_in, &params)?;
+        let r = call(c, callee, &args)?;
+        if flags & wasmtime_environ::component::START_FLAG_ASYNC_CALLEE != 0 {
+            if callback.is_none() {
+                bail!("a stackful callee needs fibers");
+            }
+            suspend(c, id, r[0].unwrap_i32())?;
+        } else {
+            task_return(c, id, &r)?;
+            c.data_mut().tasks[id].state = State::Done;
+        }
+        c.data_mut().switch(None);
+        if flags & wasmtime_environ::component::START_FLAG_ASYNC_CALLER != 0 {
+            let rt = c.data_mut();
+            out[0] = Val::I32(if rt.tasks[id].returned {
+                RETURNED
+            } else {
+                let h = rt.handle();
+                rt.tasks[id].subtask = Some(h);
+                STARTED | h << 4
+            });
+        } else {
+            while !c.data().tasks[id].returned {
+                if !step(c)? {
+                    bail!("deadlock: a sync caller waits and no task can run");
+                }
+            }
+            out.copy_from_slice(&c.data().tasks[id].sync_result);
+        }
+        Ok(())
+    }
+
+    /// Streams and futures: a rendezvous that copies between two memories.
+    fn transfer(c: &mut C<'_>, me: &HostImport, a: &[Val], write: bool) -> Result<i32> {
+        let future = me.kind.starts_with("Future");
+        let n = if future {
+            1
+        } else {
+            a[2].unwrap_i32() as usize
+        };
+        let ptr = a[1].unwrap_i32() as u32 as usize;
+        let mem = me.memory.unwrap_or(0);
+        let (pipe, writable) = c.data().ends[&a[0].unwrap_i32()];
+        assert_eq!(writable, write);
+        let done = |n: usize| if future { 0 } else { (n as i32) << 4 };
+        let p = &mut c.data_mut().pipes[pipe];
+        let Some((_, peer_mem, peer_ptr, peer_n)) = p.pending else {
+            if p.closed {
+                return Ok(DROPPED);
+            }
+            p.pending = Some((write, mem, ptr, n));
+            return Ok(BLOCKED);
+        };
+        p.pending = None;
+        let peer = p.handles[usize::from(!write)];
+        let count = n.min(peer_n);
+        let (from, to) = match write {
+            true => ((mem, ptr), (peer_mem, peer_ptr)),
+            false => ((peer_mem, peer_ptr), (mem, ptr)),
+        };
+        let mut buf = vec![0; count * me.elem];
+        memory(c, from.0).read(&*c, from.1, &mut buf)?;
+        memory(c, to.0).write(&mut *c, to.1, &buf)?;
+        let code = 2 + i32::from(!write) + 2 * i32::from(future);
+        c.data_mut().notify(peer, code, done(count));
+        Ok(done(count))
+    }
+
+    fn drop_end(rt: &mut Rt, h: i32, future: bool) -> Result<()> {
+        let (pipe, writable) = rt.ends.remove(&h).ok_or(format_err!("no such end"))?;
+        rt.joined.remove(&h);
+        rt.events.remove(&h);
+        let p = &mut rt.pipes[pipe];
+        p.closed = true;
+        let peer = p.handles[usize::from(!writable)];
+        if p.pending.take().is_some() {
+            rt.notify(
+                peer,
+                2 + i32::from(!writable) + 2 * i32::from(future),
+                DROPPED,
+            );
+        }
+        Ok(())
+    }
+
+    fn deliver(c: &mut C<'_>, me: &HostImport, ptr: i32, e: (i32, i32, i32)) -> Result<Val> {
+        let m = memory(c, me.memory.unwrap());
+        m.write(&mut *c, ptr as usize, &e.1.to_le_bytes())?;
+        m.write(&mut *c, ptr as usize + 4, &e.2.to_le_bytes())?;
+        Ok(Val::I32(e.0))
+    }
+
+    /// The host function behind import `index`.
+    pub fn dispatch(
+        mut c: C<'_>,
+        index: usize,
+        me: &HostImport,
+        a: &[Val],
+        out: &mut [Val],
+    ) -> Result<()> {
+        let c = &mut c;
+        let i = |n: usize| a[n].unwrap_i32();
+        match me.kind.as_str() {
+            "PrepareCall" => prepare(c, a)?,
+            "StartCall" => {
+                let callback = match c.get_export(&format!("cb{index}")) {
+                    Some(Extern::Func(f)) => Some(f),
+                    _ => None,
+                };
+                start(c, a, callback, out)?
+            }
+            "TaskReturn" => {
+                let task = *c.data().current.last().ok_or(format_err!("no task"))?;
+                task_return(c, task, a)?
+            }
+            // One task's bookkeeping; this runtime keeps none for sync calls.
+            "EnterSyncCall" | "ExitSyncCall" => {}
+
+            "ContextGetI32_0" => out[0] = Val::I32(c.data().context[0]),
+            "ContextGetI32_1" => out[0] = Val::I32(c.data().context[1]),
+            "ContextSetI32_0" => c.data_mut().context[0] = i(0),
+            "ContextSetI32_1" => c.data_mut().context[1] = i(0),
+
+            "WaitableSetNew" => out[0] = Val::I32(c.data_mut().handle()),
+            "WaitableSetWait" => loop {
+                if let Some(e) = c.data_mut().event_in(i(0)) {
+                    out[0] = deliver(c, me, i(1), e)?;
+                    break;
+                }
+                if !step(c)? {
+                    bail!("deadlock: waitable-set.wait and no task can run");
+                }
+            },
+            "WaitableSetPoll" => {
+                let e = c.data_mut().event_in(i(0)).unwrap_or_default();
+                out[0] = deliver(c, me, i(1), e)?;
+            }
+            "WaitableSetDrop" => {}
+            "WaitableJoin" => {
+                c.data_mut().joined.insert(i(0), i(1));
+            }
+            "SubtaskDrop" => {
+                c.data_mut().joined.remove(&i(0));
+            }
+
+            "StreamNew" | "FutureNew" => {
+                let rt = c.data_mut();
+                let (r, w) = (rt.handle(), rt.handle());
+                let pipe = rt.pipes.len();
+                rt.pipes.push(Pipe {
+                    handles: [r, w],
+                    ..Pipe::default()
+                });
+                rt.ends.insert(r, (pipe, false));
+                rt.ends.insert(w, (pipe, true));
+                out[0] = Val::I64(i64::from(w) << 32 | i64::from(r));
+            }
+            "StreamRead" | "FutureRead" => out[0] = Val::I32(transfer(c, me, a, false)?),
+            "StreamWrite" | "FutureWrite" => out[0] = Val::I32(transfer(c, me, a, true)?),
+            "StreamDropReadable" | "StreamDropWritable" => drop_end(c.data_mut(), i(0), false)?,
+            "FutureDropReadable" | "FutureDropWritable" => drop_end(c.data_mut(), i(0), true)?,
+
+            "ResourceNew" => {
+                let rt = c.data_mut();
+                let h = rt.handle();
+                rt.reps.insert(h, i(0));
+                out[0] = Val::I32(h);
+            }
+            "ResourceRep" | "ResourceTransferBorrowToOwner" => {
+                out[0] = Val::I32(*c.data().reps.get(&i(0)).ok_or(format_err!("bad handle"))?)
+            }
+            "ResourceDrop" => {
+                c.data_mut()
+                    .reps
+                    .remove(&i(0))
+                    .ok_or(format_err!("bad handle"))?;
+            }
+            // One handle table: a handle means the same on both sides.
+            "StreamTransfer"
+            | "FutureTransfer"
+            | "ResourceTransferOwn"
+            | "ResourceTransferBorrow" => out[0] = a[0],
+
+            other => bail!("mini runtime: {other} is not implemented"),
+        }
+        Ok(())
+    }
+}
+
+/// An async resource method that takes an `option<string>` (utf8 caller,
+/// utf16 callee) and returns a stream of records, fully asynchronous: the
+/// callee yields before it returns, and then waits for the reader.
+const ASYNC_METHOD_STREAM: &str = include_str!("fixtures/poc_fact/async_method_stream.wat");
+
+/// FACT's async adapters work outside wasmtime's component runtime.
+#[test]
+fn fact_async_adapters_run_on_a_mini_runtime() {
+    use wasmtime::{Config, Engine, Func, Instance, Module, Store};
+    let bytes = wat::parse_str(ASYNC_METHOD_STREAM).expect("fixture parses");
+
+    // The reference: unfused, on wasmtime's own async component runtime.
+    let mut c = Config::new();
+    c.wasm_component_model(true);
+    c.wasm_component_model_async(true);
+    let engine = Engine::new(&c).unwrap();
+    let comp = wasmtime::component::Component::new(&engine, &bytes).expect("valid component");
+    let mut store = Store::new(&engine, ());
+    let linker = wasmtime::component::Linker::<()>::new(&engine);
+    let want = block_on(async {
+        let inst = linker.instantiate_async(&mut store, &comp).await.unwrap();
+        let f = inst
+            .get_typed_func::<(), (u32,)>(&mut store, "run")
+            .unwrap();
+        f.call_async(&mut store, ()).await.unwrap().0
+    });
+
+    let (core, imports) = link_with(&bytes, true).expect("links");
+    let mut c = Config::new();
+    c.wasm_multi_memory(true);
+    let engine = Engine::new(&c).unwrap();
+    let module = Module::new(&engine, &core).unwrap_or_else(|e| panic!("load: {e:#}"));
+    let mut store = Store::new(&engine, mini_rt::Rt::default());
+    let externs: Vec<_> = module
+        .imports()
+        .map(|i| {
+            let index: usize = i.name().parse().unwrap();
+            let me = imports[index].clone();
+            let ty = i.ty().unwrap_func().clone();
+            Func::new(&mut store, ty, move |c, a, r| {
+                mini_rt::dispatch(c, index, &me, a, r)
+            })
+            .into()
+        })
+        .collect();
+    let inst = Instance::new(&mut store, &module, &externs).expect("instantiates");
+    let run = inst
+        .get_typed_func::<(), u32>(&mut store, "run")
+        .expect("run: func() -> u32");
+    let got = run
+        .call(&mut store, ())
+        .unwrap_or_else(|e| panic!("run: {e:#}"));
+
+    let mut kinds: Vec<_> = imports.iter().map(|i| i.kind.as_str()).collect();
+    kinds.sort();
+    kinds.dedup();
+    println!("host functions: {}", kinds.join(", "));
+    println!(
+        "unfused {want}, fused {got}, suspensions {}",
+        store.data().suspensions
+    );
+    assert_eq!(got, want);
+    assert!(store.data().suspensions >= 2, "the callee never suspended");
+}
+
+fn block_on<F: std::future::Future>(f: F) -> F::Output {
+    let mut f = std::pin::pin!(f);
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    loop {
+        if let std::task::Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+            return v;
+        }
+        std::thread::yield_now();
+    }
 }
