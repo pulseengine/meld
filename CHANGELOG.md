@@ -15,6 +15,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- ADR-11 (open, draft): should meld use wasmtime's FACT for lifting and lowering code between fused components? With it, a test-only proof of concept (`meld-core/tests/poc_fact_static_link.rs`, `oracle` feature) that links FACT's adapters statically into one core module. The shipped tool does not change.
 - `docs-inventory.json` for the site (#743 follow-up, docs-contribution): `cargo run -p meld-cli --example docs_inventory` lists every page under `docs/{tutorials,how-to,reference,explanation}/` with its title, Diátaxis type, `## ` anchors, sha256 and the tested snippets it quotes. Pages quote a snippet with `<!-- snippet:<id> command -->` and `<!-- snippet:<id> output -->` markers, and `docs_snippets` fails when a quoted block differs from `docs/snippets/<id>.cmd` or `.out`, or when a snippet lacks its output block. Attaching it to releases is a separate workflow change.
 
 ## [0.77.0] - 2026-12-10

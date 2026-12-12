@@ -1,6 +1,11 @@
 # Can wasmtime reuse `meld-core/src/adapter/fact.rs`?
 
 > Memo for Christof Petig — drafted 2026-04-22 by avrabe + Claude Opus 4.7
+>
+> **Update 2026-12-12:** Option B (meld uses wasmtime's FACT) has since been
+> tried; see [ADR-11](../safety/adr/ADR-11-fact-adapter-backend.md). It is
+> lighter than this memo says: `wasmtime-environ` does not pull in Cranelift's
+> code generator. The sizes below are from April.
 
 ## TL;DR
 
