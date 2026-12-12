@@ -778,6 +778,9 @@ fn export_is_scalar(engine: &wasmtime::Engine, input: Option<&[u8]>, name: &str)
 ///   when it lifts or lowers the value, and meld's core output leaves the
 ///   outer boundary to the embedder, as it does for `assert_return` on the
 ///   same export.
+/// * `after-no-export`: another result than expected, after a command on the
+///   same instance had no export to run. That command may have changed the
+///   instance's state, so the result says nothing about meld.
 /// * `not-fused` / `imports` / `inst-error`: nothing to run here.
 fn execute(res: &FileResult) -> Vec<(usize, String, String)> {
     use std::collections::HashMap as Map;
@@ -789,15 +792,17 @@ fn execute(res: &FileResult) -> Vec<(usize, String, String)> {
     cm_config.wasm_multi_memory(true);
     let cm_engine = wasmtime::Engine::new(&cm_config).expect("component engine");
     let mut live: Map<usize, (wasmtime::Store<()>, wasmtime::Instance)> = Map::new();
+    let mut skipped = std::collections::HashSet::new();
     let mut out = Vec::new();
     for c in &res.commands {
         let Some(t) = c.target else { continue };
         if c.kind == "instance" {
             live.remove(&t);
+            skipped.remove(&t);
             continue;
         }
         let Some(exec) = &c.exec else { continue };
-        let outcome = (|| -> String {
+        let mut outcome = (|| -> String {
             let Some(fused) = &res.entries[t].fused else {
                 return "not-fused".into();
             };
@@ -875,6 +880,11 @@ fn execute(res: &FileResult) -> Vec<(usize, String, String)> {
                 }
             }
         })();
+        if outcome == "no-export" {
+            skipped.insert(t);
+        } else if outcome.starts_with("wrong:") && skipped.contains(&t) {
+            outcome = "after-no-export".into();
+        }
         out.push((c.line, exec.export.clone(), outcome));
     }
     out

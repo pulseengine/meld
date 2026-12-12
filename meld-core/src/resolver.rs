@@ -377,6 +377,162 @@ pub struct AdapterSite {
     pub requirements: AdapterRequirements,
 }
 
+impl AdapterSite {
+    /// Whether the call is to a method, static function or constructor of a
+    /// resource.
+    pub fn is_method_like(&self) -> bool {
+        let name = self
+            .requirements
+            .wit_function_name
+            .as_deref()
+            .unwrap_or(&self.import_name);
+        ["[method]", "[static]", "[constructor]"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+    }
+}
+
+/// A core import of one function of a component import, for
+/// [`Resolver::identify_adapter_sites`].
+struct CallerImport {
+    /// The core import's module and field.
+    module: String,
+    field: String,
+    /// The function's name in the interface; the component import's own name
+    /// for a world-level function.
+    function: String,
+    /// The `canon lower` the import was traced to (#597). `None` when the
+    /// import was found by the wit-component names.
+    lower: Option<u32>,
+}
+
+/// #597: the core imports of `component`'s module `module_idx` that its
+/// instantiation wires to a lowering of a function of `import_name`, and that
+/// matching by name does not find.
+///
+/// `by_name` says whether the callee has a core export under the component
+/// import's own name, which is how a world-level function is matched.
+fn traced_caller_imports(
+    component: &ParsedComponent,
+    unresolved: &[UnresolvedImport],
+    component_idx: usize,
+    module_idx: usize,
+    import_name: &str,
+    by_name: bool,
+) -> Vec<CallerImport> {
+    let plain = |field: &str| {
+        field
+            .strip_prefix("[async-lower]")
+            .unwrap_or(field)
+            .to_string()
+    };
+    unresolved
+        .iter()
+        .filter(|u| {
+            u.component_idx == component_idx
+                && u.module_idx == module_idx
+                && u.lower_core_func.is_some()
+                && u.display_module.as_deref() == Some(import_name)
+        })
+        .filter_map(|u| {
+            let field = plain(u.display_field.as_deref()?);
+            // wit-component's fixup module imports the lowering under a
+            // number, while the module that makes the call uses the real name
+            // (#680). That call is matched by name.
+            let named = component
+                .core_modules
+                .iter()
+                .flat_map(|m| &m.imports)
+                .any(|i| {
+                    matches!(i.kind, ImportKind::Function(_))
+                        && if field.is_empty() {
+                            by_name && (i.name == import_name || i.module == import_name)
+                        } else {
+                            i.module == import_name && plain(&i.name) == field
+                        }
+                });
+            (!named).then(|| CallerImport {
+                module: u.module_name.clone(),
+                field: u.field_name.clone(),
+                function: if field.is_empty() {
+                    import_name.to_string()
+                } else {
+                    field
+                },
+                lower: u.lower_core_func,
+            })
+        })
+        .collect()
+}
+
+/// #597: the core module and export behind `function` of the component's
+/// export `export_name`, followed through its `canon lift`, and the component
+/// core function index that lift names. Two functions can lift the same core
+/// export with different types, so the lift has to be looked up by the index.
+///
+/// `function` is `export_name` itself for a world-level function. `None` when
+/// the function comes from anything but a lift of a core module's export (an
+/// import the component re-exports, or a nested component), or when the
+/// component has two different exports under that name.
+fn trace_export_to_core(
+    component: &ParsedComponent,
+    sources: &HashMap<u32, (usize, String)>,
+    export_name: &str,
+    function: &str,
+) -> Option<(usize, String, u32)> {
+    use crate::parser::{
+        CanonicalEntry, ComponentFuncDef, ComponentInstanceDef, ComponentLevelInstance,
+        WHOLE_COMPONENT,
+    };
+    use wasmparser::ComponentExternalKind as Kind;
+    let only = |name: &str| {
+        let mut found = component.exports.iter().filter(|e| e.name == name);
+        found.next().filter(|_| found.next().is_none())
+    };
+    let export = only(export_name)?;
+    let mut func = match export.kind {
+        Kind::Func if function == export_name => export.index,
+        Kind::Instance if export.index == WHOLE_COMPONENT => {
+            only(function).filter(|e| e.kind == Kind::Func)?.index
+        }
+        Kind::Instance => {
+            let ComponentInstanceDef::Instance(i) =
+                component.component_instance_def(export.index)?
+            else {
+                return None;
+            };
+            let ComponentLevelInstance::FromExports(items) =
+                component.component_instances.get(*i)?
+            else {
+                return None;
+            };
+            items
+                .iter()
+                .find(|(name, kind, _)| name == function && *kind == Kind::Func)?
+                .2
+        }
+        _ => return None,
+    };
+    // Bounded: each export alias names an earlier function.
+    for _ in 0..component.component_func_defs.len() {
+        match component.component_func_defs.get(func as usize)? {
+            ComponentFuncDef::ExportAlias(target) => func = *target,
+            ComponentFuncDef::Lift(canon) => {
+                let CanonicalEntry::Lift {
+                    core_func_index, ..
+                } = component.canonical_functions.get(*canon)?
+                else {
+                    return None;
+                };
+                let (module, name) = sources.get(core_func_index)?;
+                return Some((*module, name.clone(), *core_func_index));
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
 /// Describes how to copy a (ptr, len) value across memories.
 ///
 /// In the canonical ABI, `string` and `list<T>` are passed as `(ptr, len)` pairs.
@@ -632,6 +788,13 @@ pub struct ResolvedAlloc {
 /// Requirements for an adapter function
 #[derive(Debug, Clone, Default)]
 pub struct AdapterRequirements {
+    /// #597: the WIT name of the function, when the call was matched by
+    /// tracing its `canon lower` or `canon lift` rather than by core names.
+    pub wit_function_name: Option<String>,
+    /// #597: the component type index of the callee's `canon lift`, next to
+    /// [`Self::wit_function_name`].
+    pub lift_type: Option<u32>,
+
     /// Need string transcoding
     pub string_transcoding: bool,
     /// Need list/array copying
@@ -3198,6 +3361,8 @@ impl Resolver {
         if self.handle_table == crate::HandleTable::PerInstance {
             Self::refuse_stream_future_across_fused_edge(components, &graph)?;
         }
+        Self::refuse_unmatched_fused_calls(&graph)?;
+        Self::refuse_unresolved_type_on_traced_call(components, &graph)?;
         self.extract_async_edges(components, &mut graph, edges)?;
 
         Ok(graph)
@@ -3416,12 +3581,17 @@ impl Resolver {
                 continue;
             }
             let lifts = callee.lift_info_by_core_func();
-            let Some(ComponentTypeKind::Function { params, .. }) =
-                build_module_export_to_core_func(callee)
-                    .get(&(site.to_module, site.export_name.clone()))
-                    .and_then(|core_func| lifts.get(core_func))
-                    .and_then(|(type_idx, _)| callee.get_type_definition(*type_idx))
-                    .map(|ty| &ty.kind)
+            let Some(ComponentTypeKind::Function { params, .. }) = site
+                .requirements
+                .lift_type
+                .or_else(|| {
+                    build_module_export_to_core_func(callee)
+                        .get(&(site.to_module, site.export_name.clone()))
+                        .and_then(|core_func| lifts.get(core_func))
+                        .map(|(type_idx, _)| *type_idx)
+                })
+                .and_then(|type_idx| callee.get_type_definition(type_idx))
+                .map(|ty| &ty.kind)
             else {
                 continue;
             };
@@ -3455,6 +3625,105 @@ impl Resolver {
                      `resource.rep`. Refusing rather than passing the handle where the callee \
                      expects the representation",
                     site.from_component, site.import_name, site.to_component, site.export_name
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// #597: refuse a traced call whose signature meld cannot resolve.
+    ///
+    /// The adapter skips what the Canonical ABI does to a value of a type it
+    /// cannot resolve, for example masking the undefined bits of a `flags`
+    /// that comes from an outer alias. A call matched by name has that gap
+    /// too; a call that was not matched before must not add to it.
+    fn refuse_unresolved_type_on_traced_call(
+        components: &[ParsedComponent],
+        graph: &DependencyGraph,
+    ) -> Result<()> {
+        for site in &graph.adapter_sites {
+            let Some(function) = &site.requirements.wit_function_name else {
+                continue;
+            };
+            let Some(callee) = components.get(site.to_component) else {
+                continue;
+            };
+            let signature = site
+                .requirements
+                .lift_type
+                .and_then(|type_idx| callee.get_type_definition(type_idx));
+            let resolved = match signature.map(|ty| &ty.kind) {
+                Some(ComponentTypeKind::Function { params, results }) => params
+                    .iter()
+                    .map(|(_, ty)| ty)
+                    .chain(results.iter().map(|(_, ty)| ty))
+                    .all(|ty| callee.p3_search_valtype(ty) != crate::parser::P3Search::Unknown),
+                _ => false,
+            };
+            if !resolved {
+                return Err(Error::UnsupportedFeature(format!(
+                    "component {} calls `{function}` in component {} (core export `{}`), and \
+                     meld cannot resolve every type in its signature, so it cannot convert the \
+                     values as the Canonical ABI does. Refusing rather than passing them on \
+                     unchecked (#597)",
+                    site.from_component, site.to_component, site.export_name
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// #597: refuse a call between two fused components that has no adapter
+    /// site.
+    ///
+    /// The component import is bound to another fused component, but
+    /// [`Self::identify_adapter_sites`] found the callee's core function
+    /// neither by name nor through its lift. The call would stay a host
+    /// import that no host provides, at exit 0, and the refusals that look at
+    /// adapter sites would not see it. Only a core import traced to a
+    /// `canon lower` is judged, so `[resource-drop]` and the other built-ins
+    /// are not.
+    fn refuse_unmatched_fused_calls(graph: &DependencyGraph) -> Result<()> {
+        let plain = |name: &str| {
+            name.strip_prefix("[async-lower]")
+                .unwrap_or(name)
+                .to_string()
+        };
+        for u in &graph.unresolved_imports {
+            if u.lower_core_func.is_none() {
+                continue;
+            }
+            let (Some(interface), Some(field)) = (&u.display_module, &u.display_field) else {
+                continue;
+            };
+            let Some((to_comp, _)) = graph
+                .resolved_imports
+                .get(&(u.component_idx, interface.clone()))
+                .filter(|(to_comp, _)| *to_comp != u.component_idx)
+            else {
+                continue;
+            };
+            // A world-level function has no field of its own.
+            let function = if field.is_empty() {
+                interface.clone()
+            } else {
+                plain(field)
+            };
+            let matched = graph.adapter_sites.iter().any(|site| {
+                let same_names =
+                    site.import_module == *interface && plain(&site.import_name) == function;
+                let same_import = site.from_module == u.module_idx
+                    && site.import_module == u.module_name
+                    && site.import_name == u.field_name;
+                site.from_component == u.component_idx && (same_names || same_import)
+            });
+            if !matched {
+                return Err(Error::UnsupportedFeature(format!(
+                    "component {} calls `{function}` of `{interface}` (core import `{}::{}`), \
+                     which component {to_comp} provides, but meld found the function neither by \
+                     its core export name nor through a `canon lift` of a core module export. \
+                     Refusing rather than leaving the call as a host import (#597)",
+                    u.component_idx, u.module_name, u.field_name
                 )));
             }
         }
@@ -5096,7 +5365,22 @@ impl Resolver {
                     .iter()
                     .any(|imp| imp.name == *import_name || imp.module == *import_name);
 
-                if has_import {
+                // #597: the functions of this import that the module calls
+                // under other core names.
+                let callee_by_name = to_component
+                    .core_modules
+                    .iter()
+                    .any(|m| m.exports.iter().any(|e| e.name == *export_name));
+                let traced_imports = traced_caller_imports(
+                    from_component,
+                    &graph.unresolved_imports,
+                    *from_comp,
+                    from_mod_idx,
+                    import_name,
+                    callee_by_name,
+                );
+
+                if has_import || !traced_imports.is_empty() {
                     // Determine if this call crosses a memory boundary (shared
                     // across all functions in the interface).
                     let crosses_memory = match self.memory_strategy {
@@ -5133,15 +5417,30 @@ impl Resolver {
                     //   module = "test:numbers/numbers", name = "roundtrip-u8"
                     // The target component exports these as:
                     //   "test:numbers/numbers#roundtrip-u8"
-                    let interface_func_imports: Vec<&str> = from_module
+                    let mut interface_func_imports: Vec<CallerImport> = from_module
                         .imports
                         .iter()
                         .filter(|imp| {
                             imp.module == *import_name
                                 && matches!(imp.kind, ImportKind::Function(_))
                         })
-                        .map(|imp| imp.name.as_str())
+                        .map(|imp| CallerImport {
+                            module: imp.module.clone(),
+                            field: imp.name.clone(),
+                            // ADR-10 step 3 (#548): an `[async-lower]f` import is
+                            // matched to the callee's `f` like any other; the site
+                            // keeps the full field name, and
+                            // `refuse_async_lowered_edges` turns it into an async
+                            // edge from the lowering's async option.
+                            function: imp
+                                .name
+                                .strip_prefix("[async-lower]")
+                                .unwrap_or(&imp.name)
+                                .to_string(),
+                            lower: None,
+                        })
                         .collect();
+                    interface_func_imports.extend(traced_imports);
 
                     if !interface_func_imports.is_empty() {
                         log::debug!(
@@ -5159,22 +5458,21 @@ impl Resolver {
                         // These account for interleaved canon lower / alias entries.
                         let callee_export_to_core = build_module_export_to_core_func(to_component);
                         let callee_core_to_local = build_core_func_to_module_local(to_component);
+                        let callee_sources = core_func_sources(to_component);
+                        let caller_lowers = core_lower_options(from_component);
 
-                        for func_name in &interface_func_imports {
-                            // ADR-10 step 3 (#548): an `[async-lower]f` import is
-                            // matched to the callee's `f` like any other; the site
-                            // keeps the full field name, and
-                            // `refuse_async_lowered_edges` turns it into an async
-                            // edge from the lowering's async option.
-                            let base = func_name.strip_prefix("[async-lower]").unwrap_or(func_name);
-                            let qualified = format!("{}#{}", export_name, base);
+                        for caller_import in &interface_func_imports {
+                            let func_name = &caller_import.field;
+                            let qualified = format!("{}#{}", export_name, caller_import.function);
                             let mut found = false;
 
                             // Look up the caller's import type index for this function
                             let caller_import_type_idx = from_module
                                 .imports
                                 .iter()
-                                .find(|imp| imp.module == *import_name && imp.name == *func_name)
+                                .find(|imp| {
+                                    imp.module == caller_import.module && imp.name == *func_name
+                                })
                                 .and_then(|imp| match &imp.kind {
                                     ImportKind::Function(ti) => Some(*ti),
                                     _ => None,
@@ -5184,21 +5482,52 @@ impl Resolver {
                             // core module export name. Try matching both with and
                             // without the prefix.
                             let async_qualified = format!("[async-lift]{}", qualified);
+                            let by_name = |exp: &&crate::parser::ModuleExport| {
+                                exp.kind == ExportKind::Function
+                                    && (exp.name == qualified || exp.name == async_qualified)
+                            };
+                            // #597: a producer may give the core export any
+                            // name. Follow the component's export instead.
+                            let traced = if to_component
+                                .core_modules
+                                .iter()
+                                .any(|m| m.exports.iter().any(|e| by_name(&e)))
+                            {
+                                None
+                            } else {
+                                trace_export_to_core(
+                                    to_component,
+                                    &callee_sources,
+                                    export_name,
+                                    &caller_import.function,
+                                )
+                            };
 
                             for (to_mod_idx, to_module) in
                                 to_component.core_modules.iter().enumerate()
                             {
-                                if let Some(export) = to_module.exports.iter().find(|exp| {
-                                    exp.kind == ExportKind::Function
-                                        && (exp.name == qualified || exp.name == async_qualified)
-                                }) {
+                                if let Some(export) =
+                                    to_module.exports.iter().find(|exp| match &traced {
+                                        None => by_name(exp),
+                                        Some((module, name, _)) => {
+                                            *module == to_mod_idx
+                                                && exp.kind == ExportKind::Function
+                                                && exp.name == *name
+                                        }
+                                    })
+                                {
                                     found = true;
                                     let mut requirements = AdapterRequirements::default();
                                     // Use provenance-based reverse map for correct
                                     // component-level core func index lookup.
                                     // Try the actual export name first, then the plain qualified name.
-                                    let comp_core_idx = callee_export_to_core
-                                        .get(&(to_mod_idx, export.name.clone()))
+                                    let comp_core_idx = traced
+                                        .as_ref()
+                                        .map(|(_, _, core_func)| core_func)
+                                        .or_else(|| {
+                                            callee_export_to_core
+                                                .get(&(to_mod_idx, export.name.clone()))
+                                        })
                                         .or_else(|| {
                                             callee_export_to_core
                                                 .get(&(to_mod_idx, qualified.clone()))
@@ -5520,6 +5849,18 @@ impl Resolver {
                                             matched_caller_enc = Some(lo.string_encoding);
                                         }
                                     }
+                                    let traced_lower = caller_import
+                                        .lower
+                                        .and_then(|lower| caller_lowers.get(&lower));
+                                    if let Some(lower) = traced_lower {
+                                        matched_caller_enc = Some(lower.string_encoding);
+                                    }
+                                    if traced_lower.is_some() || traced.is_some() {
+                                        requirements.wit_function_name =
+                                            Some(caller_import.function.clone());
+                                        requirements.lift_type =
+                                            lift_info.map(|(type_idx, _)| *type_idx);
+                                    }
                                     if let Some(enc) = matched_caller_enc {
                                         requirements.caller_encoding = Some(enc);
                                     }
@@ -5531,7 +5872,7 @@ impl Resolver {
                                     ) = traced_caller_alloc(
                                         from_component,
                                         from_mod_idx,
-                                        &[(import_name.as_str(), &**func_name)],
+                                        &[(caller_import.module.as_str(), func_name.as_str())],
                                     )?;
                                     if let (Some(ce), Some(ce2)) =
                                         (requirements.caller_encoding, requirements.callee_encoding)
@@ -5539,12 +5880,22 @@ impl Resolver {
                                         requirements.string_transcoding = ce != ce2;
                                     }
 
-                                    let is_async = export.name.starts_with("[async-lift]");
+                                    // An async edge takes the callee's convention
+                                    // from the lift. The adapter for a sync call to
+                                    // an async lift finds the callback by name, so
+                                    // another name is refused below (#664).
+                                    let async_lower = match traced_lower {
+                                        Some(lower) => lower.async_,
+                                        None => func_name.starts_with("[async-lower]"),
+                                    };
+                                    let is_async = export.name.starts_with("[async-lift]")
+                                        || (async_lower
+                                            && lift_info.is_some_and(|(_, o)| o.async_));
                                     graph.adapter_sites.push(AdapterSite {
                                         from_component: *from_comp,
                                         from_module: from_mod_idx,
-                                        import_name: (*func_name).to_string(),
-                                        import_module: import_name.clone(),
+                                        import_name: func_name.clone(),
+                                        import_module: caller_import.module.clone(),
                                         import_func_type_idx: caller_import_type_idx,
                                         to_component: *to_comp,
                                         to_module: to_mod_idx,
@@ -5571,6 +5922,9 @@ impl Resolver {
                         if per_func_matched {
                             continue; // all funcs handled, next from_module
                         }
+                    }
+                    if !has_import {
+                        continue;
                     }
 
                     // Fallback: single-export matching (simple components where
