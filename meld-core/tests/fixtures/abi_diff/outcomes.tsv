@@ -18,8 +18,8 @@ issue586-list-char-invalid	multi	match-trap	-	#599: list element or params value
 issue586-list-char-invalid	shared	match-trap	-	#599: list element or params value checked
 issue586-option-bad-discriminant	multi	match-trap	-	#586: case index checked
 issue586-option-bad-discriminant	shared	match-trap	-	#586: case index checked
-issue597-renamed-func	multi	not-runnable	-	#597
-issue597-renamed-func	shared	not-runnable	-	#597
+issue597-renamed-func	multi	match	-	#597
+issue597-renamed-func	shared	match	-	#597
 issue598-utf16-copy	multi	match	-
 issue598-utf16-copy	shared	match	-
 issue599-bool_2	multi	match	-

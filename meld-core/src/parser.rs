@@ -527,6 +527,14 @@ pub struct ComponentImport {
     pub ty: ComponentTypeRef,
 }
 
+/// [`ComponentExport::index`] of an export that stands for the whole instance
+/// of the component: an enclosing component passes it as an instance argument.
+pub const WHOLE_COMPONENT: u32 = u32::MAX;
+
+/// [`ComponentExport::index`] of an export that meld added for an enclosing
+/// component's wiring without finding what it names.
+pub const UNKNOWN_EXPORT: u32 = u32::MAX - 1;
+
 /// Component-level export
 #[derive(Debug, Clone)]
 pub struct ComponentExport {

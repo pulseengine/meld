@@ -4845,6 +4845,30 @@ artifacts:
       model: claude-opus-5-5
       timestamp: 2026-12-11T13:30:00Z
 
+  - id: SR-175
+    type: sw-req
+    title: "A call between fused components is matched by its lowering and lift, or refused"
+    status: implemented
+    release: v0.78.0
+    description: "When a component import is bound to another fused component, meld shall wire each core import that a canon lower of that import supplies to the core function that the callee's canon lift of the same function names, whatever the core import and export names are. The wit-component names are tried first; where one side has no such name, the caller's core import is traced through its instance argument to the lowering, and the callee's export is followed through export aliases and inline instance exports to the lift (#597). The lift is the one traced, so two functions that lift the same core export keep their own types. When neither finds the callee's core function (it comes from a nested component or a re-exported import), or the two components' wiring gives one name two meanings, fuse shall refuse the call; it shall not leave a host import at exit 0. fuse shall also refuse a traced call whose signature holds a type meld cannot resolve, because the adapter would pass its values on without the Canonical ABI's conversion. Measured on main 61b4a7e: issue597-renamed-func fused at exit 0 and failed to instantiate under multi and shared memory. Not covered: a sync call to an async lift whose core export lacks the [async-lift] prefix stays refused (#664), and a call matched by name is not judged for unresolved types."
+    links:
+      - type: derives-from
+        target: SYS-4
+    fields:
+      verification-criteria: >
+        Fails if, under multi or shared memory, the same two functions give
+        another answer than unfused wasmtime for any of seven pairs of
+        caller and callee core names (wit-component's, others on either
+        side or both, names crossed between the two functions, one field
+        name in two core modules), or leave an import; if an export built by
+        a nested component under other names fuses; if an async resource
+        method that returns a stream is not an async edge under other
+        names; or if an assertion of the vendored component-model suite
+        gives a wrong result or a trap.
+    provenance:
+      created-by: ai-assisted
+      timestamp: 2026-12-12T21:00:00Z
+
   - id: SR-178
     type: sw-req
     title: "A list or string in the payload of an option, result or variant is copied when the parameters travel as a block"

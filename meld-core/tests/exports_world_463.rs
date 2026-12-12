@@ -695,13 +695,10 @@ fn the_world_name_runs_the_world_function_not_the_internal_one_sharing_its_name(
     // names the second `test:x/i#f$1`. Under `world`, the name
     // `test:x/i#f` must run `mid`'s function.
     //
-    // The composition is closed (`svc` is plugged into `mid`), yet meld leaves
-    // `mid`'s import of `test:x/i` as a HOST import instead of wiring `svc`
-    // (#499, pre-existing, not fixed here). So the host serves it, and with a
-    // value DISTINCT from `svc`'s (5, not 1): a stub returning 1 would make the
-    // internal service and the wired composition look identical and hide that.
-    // The world function returns host + 100.
-    use wasmtime::{FuncType, Linker, ValType};
+    // The composition is closed: `svc` is plugged into `mid`, whose core
+    // import has another name than `svc`'s core export expects. meld used to
+    // leave it as a host import (#597). The world function returns
+    // `svc`'s value + 100.
     let mut cfg = config(ExportPolicy::World, false);
     cfg.memory_strategy = MemoryStrategy::MultiMemory;
     cfg.address_rebasing = false;
@@ -717,27 +714,16 @@ fn the_world_name_runs_the_world_function_not_the_internal_one_sharing_its_name(
     );
 
     let engine = wasmtime_engine();
-    let mut linker = Linker::<()>::new(&engine);
-    linker
-        .func_new(
-            "test:x/i",
-            "f",
-            FuncType::new(&engine, [], [ValType::I32]),
-            |_c, _p, out| {
-                out[0] = wasmtime::Val::I32(5);
-                Ok(())
-            },
-        )
-        .unwrap();
-    let (mut store, instance) = instantiate_with(&engine, &fused, linker, &[("test:x/i", "f")]);
+    let (mut store, instance) =
+        instantiate_with(&engine, &fused, wasmtime::Linker::<()>::new(&engine), &[]);
     let got = instance
         .get_typed_func::<(), i32>(&mut store, "test:x/i#f")
         .expect("exported")
         .call(&mut store, ())
         .expect("runs");
     assert_eq!(
-        got, 105,
-        "host (5) + 100: the world function, not the internal service (1)"
+        got, 101,
+        "svc (1) + 100: the world function, not the internal service (1)"
     );
 }
 

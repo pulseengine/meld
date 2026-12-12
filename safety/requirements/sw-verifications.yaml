@@ -2545,6 +2545,19 @@ artifacts:
       model: claude-opus-5-5
       timestamp: 2026-12-12T12:00:00Z
 
+  - id: SWV-185
+    type: sw-verification
+    title: "Verification of SR-175: core names do not decide whether a fused call is wired"
+    status: implemented
+    release: v0.78.0
+    description: "meld-core/tests/match_by_lift_597.rs runs two-component compositions unfused (wasmtime) and fused under multi and shared memory, the fused module with no imports: seven pairs of core names, each with the callee exporting the functions itself and through an inline instance (4238 each). Two world-level functions bound crosswise give the unfused 73 or a #597 refusal. An interface built by a nested component under other core names is refused. The async resource method fixture becomes an async edge under --handle-table single and is refused for its stream (#666) under per-instance tables. Ledger abi_diff/outcomes.tsv: issue597-renamed-func moved from not-runnable to match under both strategies. Component-model baselines: 12 components moved from fused to refused (#664, #666, #597), each of which kept an import before; of the assertions, 10 moved from imports to pass and none to wrong or trap. The result after-no-export is new in cm_wast_ratchet.rs: an unexpected result after a skipped command on the same instance, whose state it may depend on (linking/unit.wast line 1727)."
+    links:
+      - type: verifies
+        target: SR-175
+    provenance:
+      created-by: ai-assisted
+      timestamp: 2026-12-12T21:00:00Z
+
   - id: SWV-188
     type: sw-verification
     title: "Verification of SR-178: conditional lists in the params block, fused and unfused"
