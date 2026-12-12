@@ -110,6 +110,11 @@ oracle = []
 name = "oracle_wasmtime_environ"
 required-features = ["oracle"]
 
+# ADR-11 proof of concept: wasmtime's FACT adapters, linked statically.
+[[test]]
+name = "poc_fact_static_link"
+required-features = ["oracle"]
+
 [[bench]]
 name = "fusion_benchmarks"
 harness = false
