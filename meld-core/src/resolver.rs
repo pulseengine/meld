@@ -304,6 +304,11 @@ impl EdgeValue {
     }
 }
 
+/// Type index of a synthesized `[resource-rep]` / `[resource-new]` import whose
+/// component's first core module declares no `(i32) -> i32` type. No module has
+/// this index; the merger gives the import that type itself.
+pub(crate) const RESOURCE_OP_TYPE: u32 = u32::MAX;
+
 /// An import that couldn't be resolved within the component set
 #[derive(Debug, Clone)]
 pub struct UnresolvedImport {
@@ -3876,8 +3881,10 @@ impl Resolver {
                 continue;
             }
 
-            // Find a function type index for (i32) -> (i32) in the callee's
-            // first core module. This is the canonical type for resource ops.
+            // Resource ops have the core type (i32) -> i32. Use the component's
+            // first core module's type of that shape. When it declares none,
+            // the merger adds one: a fallback index would name whatever type
+            // sits there, and the fused module would not validate.
             let comp = &components[*callee_comp_idx];
             let i32_to_i32 = comp
                 .core_modules
@@ -3888,7 +3895,7 @@ impl Resolver {
                             && t.results == [wasm_encoder::ValType::I32]
                     })
                 })
-                .unwrap_or(0) as u32;
+                .map_or(RESOURCE_OP_TYPE, |i| i as u32);
 
             log::debug!(
                 "Synthesizing resource import ({}, {}) for component {}",

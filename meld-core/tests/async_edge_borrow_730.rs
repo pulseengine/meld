@@ -393,3 +393,63 @@ fn flag_only_zero_bound_and_default_no_section() {
         .validate_all(&s)
         .unwrap();
 }
+
+/// The `[resource-rep]` / `[resource-new]` imports of the fused core module
+/// that are not `(i32) -> i32`, and how many there are in total.
+fn resource_op_imports(core: &[u8]) -> (usize, Vec<String>) {
+    let engine = wasmtime::Engine::default();
+    let module = wasmtime::Module::new(&engine, core).expect("fused output is valid");
+    let mut total = 0;
+    let mut wrong = Vec::new();
+    for imp in module.imports() {
+        if !imp.name().starts_with("[resource-rep]") && !imp.name().starts_with("[resource-new]") {
+            continue;
+        }
+        total += 1;
+        let ty = imp.ty().unwrap_func().clone();
+        let i32_only = |mut v: Box<dyn Iterator<Item = wasmtime::ValType>>| {
+            v.next().is_some_and(|t| t.is_i32()) && v.next().is_none()
+        };
+        if !i32_only(Box::new(ty.params().collect::<Vec<_>>().into_iter()))
+            || !i32_only(Box::new(ty.results().collect::<Vec<_>>().into_iter()))
+        {
+            wrong.push(format!("{}::{} {ty:?}", imp.module(), imp.name()));
+        }
+    }
+    (total, wrong)
+}
+
+/// #772: meld adds a `[resource-rep]` import that no core module has. When the
+/// component's first core module declares no `(i32) -> i32` type (here: a
+/// memory-and-realloc module), the import took that module's type 0, and the
+/// fused module did not validate.
+// rivet: verifies SWV-25
+#[test]
+fn synthesized_resource_import_is_i32_to_i32_whatever_the_first_module_declares() {
+    let first = "(core module $first (type (func (param i32 i32 i32 i32) (result i32))))";
+    // The callee does not import [resource-rep], so meld has to add it.
+    let callee = CALLEE
+        .replace("  (core func $rep (canon resource.rep $r))\n", "")
+        .replace("(export \"[resource-rep]r\" (func $rep)) ", "")
+        .replace(
+            "    (import \"[export]local:t/i\" \"[resource-rep]r\" (func $rep (param i32) (result i32)))\n",
+            "",
+        );
+    assert!(!callee.contains("resource-rep"), "{callee}");
+    let callee_first = callee.replacen("(component", &format!("(component {first}"), 1);
+    let caller_first = CALLER.replacen("(component", &format!("(component {first}"), 1);
+    for (name, caller, callee) in [
+        ("neither", CALLER, callee.as_str()),
+        ("callee", CALLER, callee_first.as_str()),
+        ("caller", caller_first.as_str(), callee.as_str()),
+        ("both", caller_first.as_str(), callee_first.as_str()),
+    ] {
+        for order in [[caller, callee], [callee, caller]] {
+            let core = fuse(&order).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let (total, wrong) = resource_op_imports(&core);
+            assert!(total >= 2, "{name}: {total} resource imports");
+            assert!(wrong.is_empty(), "{name}: {wrong:?}");
+            assert_eq!(run_start(&core, &[7]), vec![1007], "{name}");
+        }
+    }
+}
