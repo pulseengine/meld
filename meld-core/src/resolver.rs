@@ -2377,6 +2377,63 @@ fn strip_resource_prefix(field: &str) -> Option<(&'static str, &str)> {
     }
 }
 
+/// The type a chain of component type export aliases leads to.
+fn resource_type_root(component: &ParsedComponent, type_idx: u32) -> u32 {
+    let mut idx = type_idx;
+    // Bounded: each alias names an earlier type.
+    for _ in 0..component.component_type_defs.len() {
+        match component.component_type_defs.get(idx as usize) {
+            Some(crate::parser::ComponentTypeDef::ExportAlias(target)) => idx = *target,
+            _ => break,
+        }
+    }
+    idx
+}
+
+/// The wit-component import module and name of each resource a component
+/// defines and exports, keyed by [`resource_type_root`].
+///
+/// wit-component imports a resource's `resource.new` and `resource.rep` from
+/// `[export]<interface>` (`[export]$root` for a world-level resource). A
+/// producer may pass them to its core module under any name, so the name meld
+/// gives them has to come from the component's export of the type.
+fn own_resource_names(component: &ParsedComponent) -> HashMap<u32, (String, String)> {
+    use crate::parser::{ComponentInstanceDef, ComponentLevelInstance, ComponentTypeDef};
+    use wasmparser::ComponentExternalKind;
+    let mut names = HashMap::new();
+    let mut add = |type_idx: u32, module: String, name: &str| {
+        let root = resource_type_root(component, type_idx);
+        if matches!(
+            component.component_type_defs.get(root as usize),
+            Some(ComponentTypeDef::Defined)
+        ) {
+            names.entry(root).or_insert((module, name.to_string()));
+        }
+    };
+    for export in &component.exports {
+        match export.kind {
+            ComponentExternalKind::Type => {
+                add(export.index, "[export]$root".to_string(), &export.name);
+            }
+            ComponentExternalKind::Instance => {
+                if let Some(ComponentInstanceDef::Instance(i)) =
+                    component.component_instance_def(export.index)
+                    && let Some(ComponentLevelInstance::FromExports(items)) =
+                        component.component_instances.get(*i)
+                {
+                    for (name, kind, index) in items {
+                        if *kind == ComponentExternalKind::Type {
+                            add(*index, format!("[export]{}", export.name), name);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    names
+}
+
 /// Build a map from resource type ID → `(module, field)` for resource canonical
 /// functions (`[resource-rep]`, `[resource-new]`) in a component.
 ///
@@ -2482,10 +2539,24 @@ fn build_resource_type_to_import(component: &ParsedComponent) -> ResourceImportM
 
     // Step 4: Combine: resource_type → (module_name, field_name)
     let mut by_type_id: HashMap<(u32, &'static str), (String, String)> = HashMap::new();
+    let own_names = own_resource_names(component);
     for (resource_type, cf_idx, kind) in &resource_core_funcs {
         if let Some((from_exports_idx, field_name)) = core_func_to_field.get(cf_idx)
             && let Some(module_name) = instance_to_module.get(from_exports_idx)
         {
+            // A core import name that does not say which resource operation it
+            // is gives Step 5 nothing to infer the other one from. Use the
+            // name `resolve_via_instances` emits the import under.
+            if !field_name.starts_with(kind)
+                && let Some((module, name)) =
+                    own_names.get(&resource_type_root(component, *resource_type))
+            {
+                by_type_id.insert(
+                    (*resource_type, *kind),
+                    (module.clone(), format!("{kind}{name}")),
+                );
+                continue;
+            }
             by_type_id.insert(
                 (*resource_type, *kind),
                 (module_name.clone(), field_name.clone()),
@@ -3108,6 +3179,7 @@ impl Resolver {
         let edges = Self::refuse_async_lowered_edges(components, &graph)?;
         Self::refuse_async_lift_mismatch(components, &graph)?;
         Self::refuse_unlifted_callee_export(components, &graph)?;
+        Self::refuse_unconverted_borrow(components, &graph)?;
         if self.handle_table == crate::HandleTable::PerInstance {
             Self::refuse_stream_future_across_fused_edge(components, &graph)?;
         }
@@ -3283,6 +3355,93 @@ impl Resolver {
                  wasm32-wasip3 task-hook wrapper). Refusing rather than calling past it (#565)",
                 site.from_component, site.import_name, site.export_name, site.to_component
             )));
+        }
+        Ok(())
+    }
+
+    /// Refuse a fused call that would pass the callee the caller's handle
+    /// where the Canonical ABI passes the resource's representation.
+    ///
+    /// A borrowed param of a resource the callee defines goes through
+    /// `[resource-rep]`. When meld finds no such import for the type, the
+    /// adapter passes the param unchanged, and the callee reads a handle
+    /// index as its representation. Only a resource the callee creates
+    /// (`resource.new`) or reads (`resource.rep`) is judged: no handle of any
+    /// other one can exist.
+    fn refuse_unconverted_borrow(
+        components: &[ParsedComponent],
+        graph: &DependencyGraph,
+    ) -> Result<()> {
+        use crate::parser::CanonicalEntry;
+        for site in &graph.adapter_sites {
+            if site.from_component == site.to_component {
+                continue;
+            }
+            let Some(callee) = components.get(site.to_component) else {
+                continue;
+            };
+            let live: std::collections::HashSet<u32> = callee
+                .canonical_functions
+                .iter()
+                .filter_map(|entry| match entry {
+                    CanonicalEntry::ResourceNew { resource }
+                    | CanonicalEntry::ResourceRep { resource } => {
+                        Some(resource_type_root(callee, *resource))
+                    }
+                    _ => None,
+                })
+                .filter(|root| {
+                    matches!(
+                        callee.component_type_defs.get(*root as usize),
+                        Some(crate::parser::ComponentTypeDef::Defined)
+                    )
+                })
+                .collect();
+            if live.is_empty() {
+                continue;
+            }
+            let lifts = callee.lift_info_by_core_func();
+            let Some(ComponentTypeKind::Function { params, .. }) =
+                build_module_export_to_core_func(callee)
+                    .get(&(site.to_module, site.export_name.clone()))
+                    .and_then(|core_func| lifts.get(core_func))
+                    .and_then(|(type_idx, _)| callee.get_type_definition(*type_idx))
+                    .map(|ty| &ty.kind)
+            else {
+                continue;
+            };
+            let in_area = site.requirements.params_area_byte_size.is_some();
+            let (positions, resolved) = if in_area {
+                (
+                    callee.resource_params_area_positions(params),
+                    &site.requirements.params_area_resource_positions,
+                )
+            } else {
+                (
+                    callee.resource_param_positions(params),
+                    &site.requirements.resource_params,
+                )
+            };
+            let unconverted = positions.iter().any(|pos| {
+                !pos.is_owned
+                    && live.contains(&resource_type_root(callee, pos.resource_type_id))
+                    && !resolved.iter().any(|op| {
+                        if in_area {
+                            op.byte_offset == pos.byte_offset
+                        } else {
+                            op.flat_idx == pos.flat_idx
+                        }
+                    })
+            });
+            if unconverted {
+                return Err(Error::UnsupportedFeature(format!(
+                    "component {} calls `{}` in component {} (core export `{}`) with a borrowed \
+                     resource that component defines, and meld found no name for the resource's \
+                     `resource.rep`. Refusing rather than passing the handle where the callee \
+                     expects the representation",
+                    site.from_component, site.import_name, site.to_component, site.export_name
+                )));
+            }
         }
         Ok(())
     }
@@ -4345,6 +4504,12 @@ impl Resolver {
             }
         }
 
+        let own_names = own_resource_names(component);
+        let resource_op_funcs = core_canon_funcs_matching(component, |e| {
+            use crate::parser::CanonicalEntry as E;
+            matches!(e, E::ResourceNew { .. } | E::ResourceRep { .. })
+        });
+
         // Step 3: For each module's imports, trace through the instance graph.
         for (from_mod_idx, module) in component.core_modules.iter().enumerate() {
             let from_mod_u32 = from_mod_idx as u32;
@@ -4582,6 +4747,31 @@ impl Resolver {
                                          the host (ADR-9)",
                                         import.module, import.name
                                     )));
+                                }
+                                // The component's own `resource.new` or
+                                // `resource.rep` under a name that does not say
+                                // so: emit the name the adapters use for it, or
+                                // the host cannot tell that both work on the
+                                // same resource.
+                                if display_module.is_none()
+                                    && let Some((resource, prefix)) = resource_op_funcs
+                                        .get(&named_idx)
+                                        .and_then(|c| component.canonical_functions.get(*c))
+                                        .and_then(|entry| match entry {
+                                            crate::parser::CanonicalEntry::ResourceNew {
+                                                resource,
+                                            } => Some((*resource, "[resource-new]")),
+                                            crate::parser::CanonicalEntry::ResourceRep {
+                                                resource,
+                                            } => Some((*resource, "[resource-rep]")),
+                                            _ => None,
+                                        })
+                                    && !import.name.starts_with(prefix)
+                                    && let Some((own_module, name)) =
+                                        own_names.get(&resource_type_root(component, resource))
+                                {
+                                    display_module = Some(own_module.clone());
+                                    display_field = Some(format!("{prefix}{name}"));
                                 }
                                 break;
                             }
