@@ -8,6 +8,7 @@ gating-fixtures:
   - poc_fact_static_link::fact_adapters_fuse_statically
   - poc_fact_static_link::census_of_fact_host_intrinsics
   - poc_fact_static_link::fact_async_adapters_run_on_a_mini_runtime
+  - poc_fact_static_link::wit_bindgen_async_components_run_as_edges
   # Pins today's outcome per fixture; any path that closes refusals moves rows here.
   - abi_differential (tests/fixtures/abi_diff/outcomes.tsv)
 design-paths:
@@ -128,19 +129,34 @@ and leaves scheduling to whoever implements two imports:
 | `[async-return]f`: `(flat results..., retptr)` | return adapter | `retptr` is last, not first |
 | `prepare-call`, `start-call` | kiln-async, through the edge table | function references instead of a table |
 
-`fact_async_adapters_run_on_a_mini_runtime` checks this on one hand-written
-component: an async resource method that takes an `option<string>` (utf8 to
-utf16) and returns a `stream<tuple<u32, u32>>`. The callee yields before it
-returns and later waits for its reader. The linked module gives the unfused
-answer on a runtime of about 380 lines of host functions, with one handle table
-and no fibers.
+Small wrappers bridge the first two differences. They are exported as
+`pulseengine:async-edge/<i>/{start,callback,return}` with ADR-10's signatures,
+and then `prepare-call`, `start-call` and function references are not needed.
+The proof of concept does not write the `pulseengine:async-edges` section.
 
-- meld's async edges refuse `option` and variant parameters today; FACT has no
-  such limit.
-- Not covered by that runtime: cancellation, backpressure, error contexts,
-  stackful callees, and two tasks that block synchronously on each other.
-- Wrapping FACT's two functions as ADR-10 start and return adapters has not
-  been tried here. It would keep the seam with kiln and gale as it is.
+Measured on a test runtime of about 570 lines of host functions, with one handle
+table and no fibers:
+
+- **One hand-written component**, both through `prepare-call`/`start-call` and as
+  edges: an async resource method that takes an `option<string>` (utf8 to utf16)
+  and returns a `stream<tuple<u32, u32>>`. The callee suspends twice. The answer
+  is the unfused one.
+- **wit-bindgen's async components**, as edges: 18 of the 23 that need FACT's
+  async adapters run to the end, and these guests assert their own results. The
+  other five stop in the test runtime or its scope: two print to stdout, one has
+  a synchronous caller, one sends a `future<string>` (the runtime copies stream
+  and future elements as bytes), and one was not looked into.
+
+**This does not make FACT necessary for async.** With `--handle-table single`,
+meld already fuses 21 of the same 23 components (8 without it; counted by exit
+code, the fused modules were not run). What FACT adds is value types: meld's
+async edges refuse variants, options, results, nested lists and owned resources
+today, which is why it refuses `rust-spawn-and-await`; that one runs with FACT.
+
+Two things stay with the runtime on every path: elements of streams and futures
+that contain pointers need a copy adapter per type (FACT emits none, wasmtime
+copies them in its host), and backpressure, error contexts and stackful callees
+were not covered here.
 
 ### Result 4: what the dependency costs
 
@@ -173,8 +189,8 @@ helpers.
 
 - For: closes most or all of the refused synchronous shapes at once, and
   inherits upstream fixes.
-- For: the same path could widen async edges to every type, behind ADR-10's
-  unchanged edge table (Result 3).
+- For: the same path widens async edges to all parameter and result types, behind
+  ADR-10's edge table (Result 3). It does not help with stream elements.
 - Against: contradicts ADR-8's rule as written, so that rule would have to be
   narrowed to resolution.
 - Against: **the cross-check loses its value for these edges.** Today the
