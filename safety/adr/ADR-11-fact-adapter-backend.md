@@ -141,11 +141,11 @@ table and no fibers:
   edges: an async resource method that takes an `option<string>` (utf8 to utf16)
   and returns a `stream<tuple<u32, u32>>`. The callee suspends twice. The answer
   is the unfused one.
-- **wit-bindgen's async components**, as edges: 18 of the 23 that need FACT's
+- **wit-bindgen's async components**, as edges: 19 of the 23 that need FACT's
   async adapters run to the end, and these guests assert their own results. The
-  other five stop in the test runtime or its scope: two print to stdout, one has
-  a synchronous caller, one sends a `future<string>` (the runtime copies stream
-  and future elements as bytes), and one was not looked into.
+  other four stop in the test runtime or its scope: two print to stdout, one has
+  a synchronous caller, and one sends a `future<string>` (the runtime copies
+  stream and future elements as bytes).
 
 **This does not make FACT necessary for async.** With `--handle-table single`,
 meld already fuses 21 of the same 23 components (8 without it; counted by exit

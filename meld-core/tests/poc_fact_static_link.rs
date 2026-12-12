@@ -29,7 +29,7 @@ use wasm_encoder::reencode::{self, Reencode};
 use wasmparser::{ExternalKind, Parser, Payload, TypeRef};
 use wasmtime_environ::component::{
     ComponentTranslation, ComponentTypesBuilder, CoreDef, Export, ExportItem, FixedEncoding,
-    GlobalInitializer, InstantiateModule, Trampoline, Transcode, Translator,
+    GlobalInitializer, InstantiateModule, Trampoline, Transcode, Translator, TypeResourceTable,
 };
 use wasmtime_environ::prelude::TryClone;
 use wasmtime_environ::wasmparser::{Validator, WasmFeatures};
@@ -558,6 +558,8 @@ struct HostImport {
     elem: usize,
     /// The callee's callback (exported as `cb<i>`).
     callback: Option<u32>,
+    /// The destructor a `resource.drop` runs (exported as `dtor<i>`).
+    dtor: Option<u32>,
     /// An async edge whose last param is the return pointer.
     retptr: bool,
 }
@@ -677,6 +679,12 @@ fn link_with(bytes: &[u8], mode: Host) -> Result<(Vec<u8>, Vec<HostImport>), Str
                 l.linker
                     .exports
                     .export(&name, wasm_encoder::ExportKind::Func, cb);
+            }
+            if let Some(dtor) = info[i].dtor {
+                let name = format!("dtor{i}");
+                l.linker
+                    .exports
+                    .export(&name, wasm_encoder::ExportKind::Func, dtor);
             }
         }
         if host {
@@ -1022,6 +1030,22 @@ fn describe(
         }
         _ => None,
     };
+    let dtor = match t {
+        Trampoline::ResourceDrop { ty, .. } => {
+            let defined = match types[*ty] {
+                TypeResourceTable::Concrete { ty, .. } => l.t.component.defined_resource_index(ty),
+                TypeResourceTable::Abstract(_) => None,
+            };
+            let def = l.t.component.initializers.iter().find_map(|i| match i {
+                GlobalInitializer::Resource(r) if Some(r.index) == defined => {
+                    r.dtor.as_ref().map(|d| d.clone_panic_on_oom())
+                }
+                _ => None,
+            });
+            def.map(|d| l.resolve(&d)).transpose()?
+        }
+        _ => None,
+    };
     let kind = match t {
         Trampoline::LowerImport { index, .. } => {
             let import = l.t.component.initializers.iter().find_map(|i| match i {
@@ -1041,6 +1065,7 @@ fn describe(
         memory,
         elem,
         callback,
+        dtor,
         ..HostImport::default()
     })
 }
@@ -1281,7 +1306,8 @@ mod mini_rt {
         /// Waitable -> its set, and its undelivered events.
         joined: BTreeMap<i32, i32>,
         events: BTreeMap<i32, (i32, i32)>,
-        reps: BTreeMap<i32, i32>,
+        /// Resource handle -> (rep, is it the owning handle).
+        reps: BTreeMap<i32, (i32, bool)>,
         pipes: Vec<Pipe>,
         /// Stream or future end -> (pipe, is the writable end).
         ends: BTreeMap<i32, (usize, bool)>,
@@ -1810,23 +1836,35 @@ mod mini_rt {
             "ResourceNew" => {
                 let rt = c.data_mut();
                 let h = rt.handle();
-                rt.reps.insert(h, i(0));
+                rt.reps.insert(h, (i(0), true));
                 out[0] = Val::I32(h);
             }
             "ResourceRep" | "ResourceTransferBorrowToOwner" => {
-                out[0] = Val::I32(*c.data().reps.get(&i(0)).ok_or(format_err!("bad handle"))?)
+                let rep = c.data().reps.get(&i(0)).ok_or(format_err!("bad handle"))?;
+                out[0] = Val::I32(rep.0)
+            }
+            // The callee drops its borrow, so it needs a handle of its own.
+            "ResourceTransferBorrow" => {
+                let rt = c.data_mut();
+                let (rep, _) = *rt.reps.get(&i(0)).ok_or(format_err!("bad handle"))?;
+                let h = rt.handle();
+                rt.reps.insert(h, (rep, false));
+                out[0] = Val::I32(h);
             }
             "ResourceDrop" => {
-                c.data_mut()
-                    .reps
-                    .remove(&i(0))
-                    .ok_or(format_err!("bad handle"))?;
+                let rep = c.data_mut().reps.remove(&i(0));
+                let (rep, owned) = rep.ok_or(format_err!("bad handle"))?;
+                if let Some(dtor) = export(c, &format!("dtor{index}"))
+                    && owned
+                {
+                    // It runs in the defining component, not in this task.
+                    let context = std::mem::take(&mut c.data_mut().context);
+                    call(c, dtor, &[Val::I32(rep)])?;
+                    c.data_mut().context = context;
+                }
             }
             // One handle table: a handle means the same on both sides.
-            "StreamTransfer"
-            | "FutureTransfer"
-            | "ResourceTransferOwn"
-            | "ResourceTransferBorrow" => out[0] = a[0],
+            "StreamTransfer" | "FutureTransfer" | "ResourceTransferOwn" => out[0] = a[0],
 
             other => bail!("mini runtime: {other} is not implemented"),
         }
@@ -1931,11 +1969,9 @@ const MINI_RT_LIMITS: &[(&str, &str)] = &[
     ("cancel-import", "wasi:cli/stdout"),
     // A sync caller: ADR-10 edges are for async-lowered imports.
     ("future-write-then-read-remote", "lowers synchronously"),
-    // Both reach `get-environment`, which nothing but a Rust panic needs here.
-    // ping-pong sends a `future<string>`, whose element is copied as bytes;
-    // the cause in stream-write-cancel was not looked into.
+    // Sends a `future<string>`, whose element is copied as bytes. It reaches
+    // `get-environment`, which nothing but a Rust panic needs here.
     ("ping-pong", "wasi:cli/environment"),
-    ("stream-write-cancel", "wasi:cli/environment"),
 ];
 
 /// wit-bindgen's own async tests (caller and callee composed, Rust guests that
@@ -1976,5 +2012,5 @@ fn wit_bindgen_async_components_run_as_edges() {
     }
     println!("{ran} components ran as edges");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert!(ran >= 18, "the corpus went missing");
+    assert!(ran >= 19, "the corpus went missing");
 }
