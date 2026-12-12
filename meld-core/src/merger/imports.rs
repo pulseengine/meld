@@ -2,6 +2,7 @@
 //! extracted from the merger.
 
 use super::*;
+use crate::resolver::RESOURCE_OP_TYPE;
 
 /// Pre-computed mapping from unresolved import identity to its
 /// position in the merged import index space (per entity kind).
@@ -254,10 +255,14 @@ impl Merger {
                     func_position += 1;
 
                     // Remap type index
-                    let new_type_idx = *merged
-                        .type_index_map
-                        .get(&(unresolved.component_idx, unresolved.module_idx, *type_idx))
-                        .unwrap_or(type_idx);
+                    let new_type_idx = if *type_idx == RESOURCE_OP_TYPE {
+                        Self::find_or_add_type(&mut merged.types, &[ValType::I32], &[ValType::I32])
+                    } else {
+                        *merged
+                            .type_index_map
+                            .get(&(unresolved.component_idx, unresolved.module_idx, *type_idx))
+                            .unwrap_or(type_idx)
+                    };
 
                     // Use best version module name from dedup_info
                     let module = dedup_info
@@ -639,11 +644,18 @@ pub(crate) fn compute_unresolved_import_assignments(
         match &unresolved.kind {
             ImportKind::Function(type_idx) => {
                 // Look up the structural function type for compatibility checking.
-                let func_type = components
-                    .get(unresolved.component_idx)
-                    .and_then(|c| c.core_modules.get(unresolved.module_idx))
-                    .and_then(|m| m.types.get(*type_idx as usize))
-                    .cloned();
+                let func_type = if *type_idx == RESOURCE_OP_TYPE {
+                    Some(FuncType {
+                        params: vec![ValType::I32],
+                        results: vec![ValType::I32],
+                    })
+                } else {
+                    components
+                        .get(unresolved.component_idx)
+                        .and_then(|c| c.core_modules.get(unresolved.module_idx))
+                        .and_then(|m| m.types.get(*type_idx as usize))
+                        .cloned()
+                };
 
                 let position = match seen_func.entry(dedup_key) {
                     std::collections::hash_map::Entry::Occupied(e) => {
