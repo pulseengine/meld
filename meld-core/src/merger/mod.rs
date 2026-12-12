@@ -787,7 +787,6 @@ impl Merger {
     }
 
     /// Find an existing function type or add a new one, returning its index.
-    #[allow(dead_code)]
     pub(crate) fn find_or_add_type(
         types: &mut Vec<MergedFuncType>,
         params: &[ValType],
