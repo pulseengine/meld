@@ -7,11 +7,12 @@ gating-fixtures:
   # Run with `cargo test -p meld-core --features oracle --test poc_fact_static_link -- --nocapture`
   - poc_fact_static_link::fact_adapters_fuse_statically
   - poc_fact_static_link::census_of_fact_host_intrinsics
+  - poc_fact_static_link::fact_async_adapters_run_on_a_mini_runtime
   # Pins today's outcome per fixture; any path that closes refusals moves rows here.
   - abi_differential (tests/fixtures/abi_diff/outcomes.tsv)
 design-paths:
   - path-F0 -- status quo -- meld keeps emitting every adapter itself (open)
-  - path-F1 -- FACT as a backend for synchronous edges -- meld keeps its parser, resolver and merger, and calls wasmtime-environ's `fact::Module` for the adapter body (proposed, as a non-default experiment; needs an amendment to ADR-8)
+  - path-F1 -- FACT as a backend for the edges meld refuses -- meld keeps its parser, resolver and merger, and calls wasmtime-environ's `fact::Module` for the adapter body (proposed, as a non-default experiment; needs an amendment to ADR-8)
   - path-F2 -- use wasmtime-environ for everything up to the adapters, as the proof of concept does (not proposed -- this is ADR-8 path-L, already rejected)
   - path-F3 -- shared crate -- extract canonical-ABI emission primitives used by both projects (open -- needs upstream interest)
 ---
@@ -88,7 +89,7 @@ Over the 222 fixtures that both can fuse, total output size is 340,626 bytes
 with FACT and 331,837 with meld (+2.6%). The PoC does not merge duplicate
 types or helpers. Speed was not measured.
 
-### Result 2: synchronous calls are within reach, async calls are not
+### Result 2: what FACT needs from its host
 
 What FACT's modules import, over the 80 wit-bindgen fixtures that contain
 component-to-component adapters:
@@ -109,14 +110,39 @@ component-to-component adapters:
 - `concurrency_support: false` is what makes the sync case simple. It is not a
   free choice: FACT asserts the flag is on when it meets an async adapter, so
   sync-only components would have to be told apart first.
-- `prepare-call` and `start-call` are wasmtime's task runtime. They conflict
-  with [ADR-10](ADR-10-p3-async-edges.md), where meld emits a static edge table
-  and kiln-async owns the tasks. Async edges stay with meld on every path.
-- Resource transfer assumes one handle table per component instance. meld also
-  supports hosts with a single table (`--handle-table single`), which would
-  need its own helpers.
+- The remaining rows are small when the host keeps one handle table for the
+  whole module, as `--handle-table single` assumes: a stream, future or owned
+  handle is passed on unchanged. A host with a table per instance has to move
+  the entry instead.
 
-### Result 3: what the dependency costs
+### Result 3: async adapters work without wasmtime's runtime
+
+An earlier version of this draft said FACT's async adapters need wasmtime's
+task runtime and conflict with [ADR-10](ADR-10-p3-async-edges.md). That was
+wrong. For each async call FACT emits two copy functions without control flow,
+and leaves scheduling to whoever implements two imports:
+
+| FACT | ADR-10 | difference |
+|---|---|---|
+| `[async-start]f`: copies the params, returns the callee's flat params | start adapter | ADR-10's also calls the lift and returns its packed code |
+| `[async-return]f`: `(flat results..., retptr)` | return adapter | `retptr` is last, not first |
+| `prepare-call`, `start-call` | kiln-async, through the edge table | function references instead of a table |
+
+`fact_async_adapters_run_on_a_mini_runtime` checks this on one hand-written
+component: an async resource method that takes an `option<string>` (utf8 to
+utf16) and returns a `stream<tuple<u32, u32>>`. The callee yields before it
+returns and later waits for its reader. The linked module gives the unfused
+answer on a runtime of about 380 lines of host functions, with one handle table
+and no fibers.
+
+- meld's async edges refuse `option` and variant parameters today; FACT has no
+  such limit.
+- Not covered by that runtime: cancellation, backpressure, error contexts,
+  stackful callees, and two tasks that block synchronously on each other.
+- Wrapping FACT's two functions as ADR-10 start and return adapters has not
+  been tried here. It would keep the seam with kiln and gale as it is.
+
+### Result 4: what the dependency costs
 
 | Claim in the 2026-04 memo or ADR-8 | Measured on 51.0.1 |
 |---|---|
@@ -140,13 +166,15 @@ wasmtime, so the unfused comparison remains a real cross-check. The refused
 shapes have to be implemented one by one, and upstream fixes have to be
 noticed and repeated.
 
-**F1: FACT as a backend for synchronous edges.** meld still decides what is
+**F1: FACT as a backend.** meld still decides what is
 connected to what, so ADR-8's reasons for owning resolution stand. Per edge,
 it hands FACT the types and options and merges the adapter it gets back, plus
 helpers.
 
 - For: closes most or all of the refused synchronous shapes at once, and
   inherits upstream fixes.
+- For: the same path could widen async edges to every type, behind ADR-10's
+  unchanged edge table (Result 3).
 - Against: contradicts ADR-8's rule as written, so that rule would have to be
   narrowed to resolution.
 - Against: **the cross-check loses its value for these edges.** Today the
@@ -170,7 +198,7 @@ request to them.
 ## Recommendation (proposed)
 
 Keep F0 as the default. Try F1 as an experiment behind a non-default feature,
-limited to synchronous edges **that meld refuses today**:
+limited to edges **that meld refuses today**, synchronous ones first:
 
 - It can only turn a refusal into an answer. No adapter meld emits today
   changes, and neither do their evidence and cross-check.
@@ -178,6 +206,9 @@ limited to synchronous edges **that meld refuses today**:
   them.
 - ADR-8's rule is narrowed to "must not decide resolution" in the same change,
   with the default build still free of the dependency.
+
+ADR-10 stays as decided: meld emits the edge table and adapters, the runtime
+owns tasks. Only the origin of the copy code would change.
 
 The first step is small: one edge shape (#602, the largest open group) driven
 from meld's resolver through `fact::Module`, with the matching `outcomes.tsv`
