@@ -13,7 +13,10 @@
 //!   2. every other job in the file to list `detect` in `needs:`.
 //!   3. the step that removes agent config files (CLAUDE.md,
 //!      CLAUDE.local.md, .mcp.json, .claude) from the checkout to come
-//!      before every claude-code-action step.
+//!      before every claude-code-action step;
+//!   4. every claude-code-action step to set `allowed_bots` to exactly
+//!      ALLOWED_BOTS (the action refuses bot-started runs otherwise, and
+//!      matches bots by name; the id lock in 1 stays the gate).
 //!
 //! The comparison is exact text, so any other actor clause, a login-only
 //! clause, a dropped same-repo clause or a third id fails. That is the
@@ -35,6 +38,9 @@ const PATH: &str = ".github/workflows/mythos-auto.yml";
 const LOCK: &str = "((github.actor == 'avrabe' && github.actor_id == '10056645') || \
 github.actor_id == '359794617') && \
 github.event.pull_request.head.repo.full_name == github.repository";
+
+/// The only accepted claude-code-action `allowed_bots` value.
+const ALLOWED_BOTS: &str = "allowed_bots: pulseengine-agents";
 
 /// Removes agent config files from the checkout before the action runs.
 const CONFIG_REMOVAL: &str = "run: find . -path ./.git -prune -o \\( -name CLAUDE.md -o -name CLAUDE.local.md -o -name .mcp.json -o -name .claude \\) -prune -exec rm -rf {} +";
@@ -131,6 +137,16 @@ fn check(text: &str) -> Vec<String> {
             }
         }
     }
+    let bots: Vec<&str> = text
+        .lines()
+        .map(|l| l.trim())
+        .filter(|t| !t.starts_with('#') && t.starts_with("allowed_bots:"))
+        .collect();
+    if bots.len() != actions || bots.iter().any(|b| *b != ALLOWED_BOTS) {
+        bad.push(format!(
+            "expected `{ALLOWED_BOTS}` once per claude-code-action step ({actions}), found {bots:?}"
+        ));
+    }
     if actions == 0 {
         bad.push("no claude-code-action step found: this check compared nothing".to_string());
     }
@@ -153,7 +169,7 @@ fn main() -> ExitCode {
         println!("FAIL  {b}");
     }
     if bad.is_empty() {
-        println!("ok    {PATH}: detect admits avrabe (10056645) and id 359794617 only; every other job needs detect; agent config files removed before each action");
+        println!("ok    {PATH}: detect admits avrabe (10056645) and id 359794617 only; every other job needs detect; agent config files removed before each action; allowed_bots = pulseengine-agents");
         ExitCode::SUCCESS
     } else {
         ExitCode::from(1)
@@ -166,7 +182,7 @@ mod tests {
 
     fn wf(cond: &str, scan_needs: &str) -> String {
         format!(
-            "on:\n  pull_request:\njobs:\n  detect:\n    name: d\n    if: >-\n{cond}\n    runs-on: x\n  scan:\n    needs: {scan_needs}\n    runs-on: x\n  aggregate:\n    needs: [detect, scan]\n    runs-on: x\n    steps:\n      - {CONFIG_REMOVAL}\n      - uses: anthropics/claude-code-action@abc\n"
+            "on:\n  pull_request:\njobs:\n  detect:\n    name: d\n    if: >-\n{cond}\n    runs-on: x\n  scan:\n    needs: {scan_needs}\n    runs-on: x\n  aggregate:\n    needs: [detect, scan]\n    runs-on: x\n    steps:\n      - {CONFIG_REMOVAL}\n      - uses: anthropics/claude-code-action@abc\n        with:\n          {ALLOWED_BOTS}\n"
         )
     }
 
@@ -210,14 +226,14 @@ mod tests {
 
     #[test]
     fn missing_if_fails() {
-        let t = format!("jobs:\n  detect:\n    runs-on: x\n  scan:\n    needs: detect\n    steps:\n      - {CONFIG_REMOVAL}\n      - uses: anthropics/claude-code-action@abc\n");
+        let t = format!("jobs:\n  detect:\n    runs-on: x\n  scan:\n    needs: detect\n    steps:\n      - {CONFIG_REMOVAL}\n      - uses: anthropics/claude-code-action@abc\n        with:\n          {ALLOWED_BOTS}\n");
         let t = t.as_str();
         assert_eq!(check(t).len(), 1);
     }
 
     #[test]
     fn inline_if_is_read() {
-        let t = format!("jobs:\n  detect:\n    if: {LOCK}\n  scan:\n    needs:\n      - detect\n    steps:\n      - {CONFIG_REMOVAL}\n      - uses: anthropics/claude-code-action@abc\n");
+        let t = format!("jobs:\n  detect:\n    if: {LOCK}\n  scan:\n    needs:\n      - detect\n    steps:\n      - {CONFIG_REMOVAL}\n      - uses: anthropics/claude-code-action@abc\n        with:\n          {ALLOWED_BOTS}\n");
         assert!(check(&t).is_empty(), "{:?}", check(&t));
     }
 
@@ -235,6 +251,18 @@ mod tests {
             &format!("      - {CONFIG_REMOVAL}\n      - uses: anthropics/claude-code-action@abc\n"),
             &format!("      - uses: anthropics/claude-code-action@abc\n      - {CONFIG_REMOVAL}\n"),
         );
+        assert_eq!(check(&t).len(), 1);
+    }
+
+    #[test]
+    fn allowed_bots_wildcard_fails() {
+        let t = wf(GOOD, "detect").replace(ALLOWED_BOTS, "allowed_bots: '*'");
+        assert_eq!(check(&t).len(), 1);
+    }
+
+    #[test]
+    fn allowed_bots_missing_fails() {
+        let t = wf(GOOD, "detect").replace(ALLOWED_BOTS, "prompt: x");
         assert_eq!(check(&t).len(), 1);
     }
 }
