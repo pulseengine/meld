@@ -276,3 +276,37 @@ jobs:
             exit 1
           fi
           "$RUNNER_TEMP/csfg"
+
+      # Only the owner (login + id) and the agents' bot (id 359794617, never by
+      # login) start the Mythos scan, and agent config files are removed from
+      # the checkout before it. Unit tests first, then a planted third actor
+      # and a weakened removal must each fail the check, then the real file
+      # must pass.
+      - name: Mythos actor lock (owner + agents' bot by id)
+        run: |
+          rustc --edition 2021 --test scripts/check-mythos-actor-lock.rs -o "$RUNNER_TEMP/cmal-test"
+          "$RUNNER_TEMP/cmal-test"
+          rustc --edition 2021 -O scripts/check-mythos-actor-lock.rs -o "$RUNNER_TEMP/cmal"
+          plant="$RUNNER_TEMP/cmal-plant"
+          rm -rf "$plant" && mkdir -p "$plant/.github/workflows"
+          sed "s/github.actor_id == '359794617')/github.actor_id == '359794617' || github.actor == 'someone-else')/" \
+            .github/workflows/mythos-auto.yml > "$plant/.github/workflows/mythos-auto.yml"
+          if cmp -s .github/workflows/mythos-auto.yml "$plant/.github/workflows/mythos-auto.yml"; then
+            echo "::error::negative control: the plant did not change the lock"
+            exit 1
+          fi
+          rc=0
+          (cd "$plant" && "$RUNNER_TEMP/cmal") || rc=$?
+          if [ "$rc" -ne 1 ]; then
+            echo "::error::negative control: a third actor in the lock must fail the check (exit 1), got $rc"
+            exit 1
+          fi
+          sed "s/-prune -exec rm -rf {} +$/-print/" \
+            .github/workflows/mythos-auto.yml > "$plant/.github/workflows/mythos-auto.yml"
+          rc=0
+          (cd "$plant" && "$RUNNER_TEMP/cmal") || rc=$?
+          if [ "$rc" -ne 1 ]; then
+            echo "::error::negative control: weakening the agent config file removal must fail the check (exit 1), got $rc"
+            exit 1
+          fi
+          "$RUNNER_TEMP/cmal"
