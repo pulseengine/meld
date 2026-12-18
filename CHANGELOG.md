@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+
+- wasmtime, wasmtime-wasi and wasmtime-environ 51.0.1 -> 51.0.2 (cranelift 0.138.2) for RUSTSEC-2026-0691 (a nested Wasm entry on an async fiber gets a fresh stack limit, so a guest can abort the host), -0692 (Winch `table.copy`/`table.fill`/`table.init` desynchronise the native stack pointer) and -0693 (GC on another thread misses Wasm stack roots). They are dev-dependencies of meld-core only, so the exposure is test and CI hosts. `cargo audit` on the lockfile: 3 vulnerabilities before, 0 after. Default features are identical in 51.0.1 and 51.0.2, so the feature list is unchanged.
+
 ### Fixed
 
 - An adapter that copies a list nested inside another list's elements asks the destination's realloc for the alignment of the inner list's element, as the Canonical ABI does (#514). For a `list<list<u32>>` the callee realloc saw alignments 4, 1, 1 where the unfused component asks for 4, 4, 4, so an allocator that honours the argument exactly could hand back a misaligned `list<u32>` buffer. Top-level list copies were fixed in v0.71.0 (SR-136).
