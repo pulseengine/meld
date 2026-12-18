@@ -289,6 +289,10 @@ jobs:
         uses: anthropics/claude-code-action@eb56b6666facdbd501035f4a0269d8caee2e7a8b # v1.0.289
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The action refuses runs started by a bot unless it is listed
+          # here (by name; the action has no id form). Who may start a run
+          # at all is decided by detect's numeric actor_id lock.
+          allowed_bots: pulseengine-agents
           prompt: |
             Read .mythos-base/discover.md and apply it to the file
             ${{ matrix.file }}. The {{file}} placeholder in
