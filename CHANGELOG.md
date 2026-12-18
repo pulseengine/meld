@@ -25,6 +25,10 @@ All notable changes to this project will be documented in this file.
 - ADR-11 (open, draft): should meld use wasmtime's FACT for lifting and lowering code between fused components? With it, a test-only proof of concept (`meld-core/tests/poc_fact_static_link.rs`, `oracle` feature) that links FACT's adapters statically into one core module, and runs its async adapters as ADR-10 edges on a small host-side task runtime. The shipped tool does not change.
 - `docs-inventory.json` for the site (#743 follow-up, docs-contribution): `cargo run -p meld-cli --example docs_inventory` lists every page under `docs/{tutorials,how-to,reference,explanation}/` with its title, Diátaxis type, `## ` anchors, sha256 and the tested snippets it quotes. Pages quote a snippet with `<!-- snippet:<id> command -->` and `<!-- snippet:<id> output -->` markers, and `docs_snippets` fails when a quoted block differs from `docs/snippets/<id>.cmd` or `.out`, or when a snippet lacks its output block. Attaching it to releases is a separate workflow change.
 
+### Changed
+
+- The kiln execution test (`tier_c_fused_executes_on_kiln`, #297, still ignored for kiln#375) runs `kiln`, which replaced `kilnd` in kiln 0.9: it takes the binary from `MELD_KILN`, then `varve which kiln` under the project pin, then `../../kiln/target/debug/kiln`, and judges each run by kiln's exit status. Run with `--ignored` and no kiln binary, it now fails instead of passing without executing anything. On kiln 0.9.1 the unfused fixtures exit 0 and the fused ones exit 1 with `[Runtime][E0BBB] Export not found`.
+
 ## [0.77.0] - 2026-12-10
 
 ### Security
