@@ -4422,6 +4422,8 @@ mod tests {
             sub_components: Vec::new(),
             instance_type_exports: Default::default(),
             instance_type_p3: Default::default(),
+            instance_type_funcs: Default::default(),
+            instance_type_resources: Default::default(),
             component_aliases: Vec::new(),
             component_instances: Vec::new(),
             core_entity_order: Vec::new(),
@@ -4493,6 +4495,8 @@ mod tests {
             sub_components: Vec::new(),
             instance_type_exports: Default::default(),
             instance_type_p3: Default::default(),
+            instance_type_funcs: Default::default(),
+            instance_type_resources: Default::default(),
             component_aliases: Vec::new(),
             component_instances: Vec::new(),
             core_entity_order: Vec::new(),
@@ -4556,6 +4560,8 @@ mod tests {
             sub_components: Vec::new(),
             instance_type_exports: Default::default(),
             instance_type_p3: Default::default(),
+            instance_type_funcs: Default::default(),
+            instance_type_resources: Default::default(),
             component_aliases: Vec::new(),
             component_instances: Vec::new(),
             core_entity_order: Vec::new(),
@@ -4602,6 +4608,8 @@ mod tests {
             sub_components: vec![],
             instance_type_exports: Default::default(),
             instance_type_p3: Default::default(),
+            instance_type_funcs: Default::default(),
+            instance_type_resources: Default::default(),
             component_aliases: vec![],
             component_instances: vec![],
             core_entity_order: vec![],
@@ -4632,6 +4640,7 @@ mod tests {
                 post_return: None,
                 async_: false,
                 callback: None,
+                unmodeled: Vec::new(),
             },
         }
     }
@@ -4729,6 +4738,7 @@ mod tests {
             post_return: None,
             async_: false,
             callback: None,
+            unmodeled: Vec::new(),
         }
     }
 

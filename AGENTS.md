@@ -716,7 +716,8 @@ risk-acceptance note.
 #### Auto-runner (`.github/workflows/mythos-auto.yml`)
 
 The Mythos discover protocol is automated for the repository
-maintainer (`avrabe`, immutable user id `10056645`) via the
+maintainer (`avrabe`, immutable user id `10056645`) and the agents'
+GitHub App bot (numeric id `359794617`, matched by id only) via the
 `anthropics/claude-code-action` running against the maintainer's Max-
 plan OAuth token. On every PR that touches a Tier-5 file:
 
@@ -738,9 +739,11 @@ plan OAuth token. On every PR that touches a Tier-5 file:
    `mythos-gate.yml` keeps the PR blocked until a human reviews the
    finding and applies the label.
 
-**This auto-runner is single-actor scoped.** The job has a top-level
-`if: github.actor == 'avrabe' && github.actor_id == '10056645'`
-guard, and the `pull_request` trigger (not `pull_request_target`)
+**This auto-runner is actor scoped.** The detect job admits
+`github.actor == 'avrabe' && github.actor_id == '10056645'` or
+`github.actor_id == '359794617'`, for same-repo heads only, and every
+other job needs detect. `scripts/check-mythos-actor-lock.rs` (Format
+job) fails on any other expression. The the `pull_request` trigger (not `pull_request_target`)
 means fork PRs don't get the OAuth token. Contributors should
 continue to expect the honor-system flow documented above (`Read
 scripts/mythos/discover.md ...`); the auto-runner is *one way* the
@@ -748,7 +751,8 @@ label gets applied, not the only way.
 
 If you fork this repo and want to run the auto-runner under your own
 account: change the actor allow-list in `mythos-auto.yml`, set up
-your own `CLAUDE_CODE_OAUTH_TOKEN` secret, and remove `avrabe`'s id.
+your own `CLAUDE_CODE_OAUTH_TOKEN` secret, remove both ids, and update
+`LOCK` in `scripts/check-mythos-actor-lock.rs`.
 
 ### LS-N verification gate
 

@@ -28,12 +28,15 @@ name: Mythos delta-pass (auto)
 # token, not a separate API key). Token usage draws from the
 # subscription's rate limits — see the budget knobs below.
 #
-# Authorization (defense-in-depth, "only avrabe can trigger this"):
+# Authorization (defense-in-depth, "only avrabe and the agents' bot can
+# trigger this"):
 #
-#   1. Job-level `if:` checks both `github.actor == 'avrabe'` AND the
-#      immutable `github.actor_id == '10056645'`. Usernames can in
-#      principle be reassigned after account deletion; numeric IDs
-#      cannot. Both must match.
+#   1. Job-level `if:` admits the owner (`github.actor == 'avrabe'` AND
+#      the immutable `github.actor_id == '10056645'`) and the agents'
+#      GitHub App bot by numeric `github.actor_id == '359794617'` only.
+#      Usernames can in principle be reassigned after account deletion;
+#      numeric IDs cannot. The Format job's check-mythos-actor-lock
+#      step fails on any other expression.
 #
 #   2. Trigger is `pull_request` (not `pull_request_target`). Per
 #      GitHub's default policy, secrets are not exposed to workflow
@@ -64,7 +67,8 @@ name: Mythos delta-pass (auto)
 #
 # If you fork this repo and want to run the Mythos auto-gate yourself:
 # fork it, change the actor allow-list to your own user, set up your
-# own `CLAUDE_CODE_OAUTH_TOKEN`, and remove the avrabe ID. There is no
+# own `CLAUDE_CODE_OAUTH_TOKEN`, remove the avrabe and bot IDs, and
+# update LOCK in scripts/check-mythos-actor-lock.rs. There is no
 # shared budget — every fork runs against its owner's token.
 
 on:
@@ -91,13 +95,15 @@ permissions:
 jobs:
   detect:
     name: Detect Tier-5 changes
-    # Single-actor lock: both username AND immutable user id must
-    # match. github.actor_id is a string in workflow context, so
-    # quote the numeric literal.
+    # Actor lock: the owner (username AND immutable user id) or the
+    # agents' GitHub App bot (numeric id 359794617 only, never by
+    # login; owner decision 2026-12-16). github.actor_id is a string
+    # in workflow context, so quote the numeric literal.
+    # scripts/check-mythos-actor-lock.rs pins this exact expression.
     # Same-repo PRs only: the scan job holds a secret.
     if: >-
-      github.actor == 'avrabe' &&
-      github.actor_id == '10056645' &&
+      ((github.actor == 'avrabe' && github.actor_id == '10056645') ||
+      github.actor_id == '359794617') &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","x64","light"]') || 'ubuntu-24.04' }}
     outputs:
@@ -263,6 +269,13 @@ jobs:
             echo "::warning::no apt-get/sudo; setup-bun will likely fail"
           fi
 
+      # The review job removes agent config files (CLAUDE.md,
+      # CLAUDE.local.md, .mcp.json, .claude) from the checkout before it
+      # runs. scripts/check-mythos-actor-lock.rs requires this step before
+      # the action.
+      - name: Remove agent config files
+        run: find . -path ./.git -prune -o \( -name CLAUDE.md -o -name CLAUDE.local.md -o -name .mcp.json -o -name .claude \) -prune -exec rm -rf {} +
+
       - name: Run Mythos discover.md on ${{ matrix.file }}
         id: discover
         # claude-code-action v1 pinned by commit SHA (not the `v1`
@@ -276,6 +289,10 @@ jobs:
         uses: anthropics/claude-code-action@eb56b6666facdbd501035f4a0269d8caee2e7a8b # v1.0.289
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The action refuses runs started by a bot unless it is listed
+          # here (by name; the action has no id form). Who may start a run
+          # at all is decided by detect's numeric actor_id lock.
+          allowed_bots: pulseengine-agents
           prompt: |
             Read .mythos-base/discover.md and apply it to the file
             ${{ matrix.file }}. The {{file}} placeholder in
