@@ -15,7 +15,9 @@ on:
 env:
   CARGO_TERM_COLOR: always
   WIT_BINDGEN_VERSION: "0.63.0"
-  WASMTIME_VERSION: "49.0.2"
+  # 51.0.2 for RUSTSEC-2026-0691, -0692 and -0693; the 49.x line has no fix.
+  WASMTIME_VERSION: "51.0.2"
+  WASMTIME_SHA256: "e612cc8230a5c48671944e35d5f49ebe485c4280ab5caed201ec52b6e5f6ebfe"
 
 jobs:
   update-fixtures:
@@ -81,9 +83,11 @@ jobs:
           set -euo pipefail
           dest="$RUNNER_TEMP/wasmtime"
           mkdir -p "$dest"
-          curl -fsSL \
-            "https://github.com/bytecodealliance/wasmtime/releases/download/v${WASMTIME_VERSION}/wasmtime-v${WASMTIME_VERSION}-x86_64-linux.tar.xz" \
-            | tar -xJ -C "$dest" --strip-components=1
+          tarball="$RUNNER_TEMP/wasmtime-v${WASMTIME_VERSION}-x86_64-linux.tar.xz"
+          curl -fsSL -o "$tarball" \
+            "https://github.com/bytecodealliance/wasmtime/releases/download/v${WASMTIME_VERSION}/wasmtime-v${WASMTIME_VERSION}-x86_64-linux.tar.xz"
+          echo "${WASMTIME_SHA256}  ${tarball}" | sha256sum -c -
+          tar -xJf "$tarball" -C "$dest" --strip-components=1
           # Demand the binary rather than trusting the extract: `tool | grep -q`
           # in an `if` passes when the TOOL fails, not only when it is absent,
           # and that shape once reported "statically linked" for a file that did
