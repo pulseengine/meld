@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Security
 
 - wasmtime, wasmtime-wasi and wasmtime-environ 51.0.1 -> 51.0.2 (cranelift 0.138.2) for RUSTSEC-2026-0691 (a nested Wasm entry on an async fiber gets a fresh stack limit, so a guest can abort the host), -0692 (Winch `table.copy`/`table.fill`/`table.init` desynchronise the native stack pointer) and -0693 (GC on another thread misses Wasm stack roots). They are dev-dependencies of meld-core only, so the exposure is test and CI hosts. `cargo audit` on the lockfile: 3 vulnerabilities before, 0 after. Default features are identical in 51.0.1 and 51.0.2, so the feature list is unchanged.
+- The `varve.toml` toolchain pin moves from covalent 2026.11.16 to 2026.12.5 (sha256:c132d2edadac835f12e8d718f854085b324e169a009e1dda3c003eb8a1a6c455), whose dispatched wasmtime CLI is 51.0.2. `varve install` verified the layer against the realm trust root, and `varve inspect` lists wasmtime 51.0.2 on all four platforms. CI does not use varve, so the pin changes local tool dispatch only; the layer also moves rivet 0.42.2 -> 0.43.3, witness 0.46.0 -> 0.46.2, wsc 0.12.1 -> 0.13.0 and kiln 0.7.3 -> 0.9.1 (`varve diff 2026.11.16 2026.12.5`).
 
 ### Fixed
 
