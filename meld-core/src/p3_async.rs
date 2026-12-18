@@ -1010,6 +1010,8 @@ mod tests {
             sub_components: vec![],
             instance_type_exports: Default::default(),
             instance_type_p3: Default::default(),
+            instance_type_funcs: Default::default(),
+            instance_type_resources: Default::default(),
             component_aliases: vec![],
             component_instances: vec![],
             core_entity_order: vec![],
@@ -1113,6 +1115,7 @@ mod tests {
             post_return: None,
             async_: true,
             callback: Some(7),
+            unmodeled: Vec::new(),
         };
         comp.canonical_functions.push(CanonicalEntry::Lift {
             core_func_index: 0,
@@ -1275,6 +1278,7 @@ mod tests {
                     post_return: None,
                     async_: true,
                     callback,
+                    unmodeled: Vec::new(),
                 },
             }
         }
@@ -1290,6 +1294,8 @@ mod tests {
             sub_components: vec![],
             instance_type_exports: Default::default(),
             instance_type_p3: Default::default(),
+            instance_type_funcs: Default::default(),
+            instance_type_resources: Default::default(),
             component_aliases: vec![],
             component_instances: vec![],
             core_entity_order: vec![],
@@ -1369,6 +1375,8 @@ mod tests {
             sub_components: vec![],
             instance_type_exports: Default::default(),
             instance_type_p3: Default::default(),
+            instance_type_funcs: Default::default(),
+            instance_type_resources: Default::default(),
             component_aliases: vec![],
             component_instances: vec![],
             core_entity_order: vec![],

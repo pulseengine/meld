@@ -1,0 +1,55 @@
+# Seam store (pulseengine-claude seam-contract, rivet transport).
+#
+# One `requirement` artifact per seam meld provides, tagged `seam`, with the
+# fenced `seam` block in its description. seam-check reads this file from
+# meld's default branch. Consumers link to a seam with `upstream-ref:
+# seam:<seam id>` in their own rivet.
+
+artifacts:
+  - id: REQ-SEAM-IMPORT-TYPES
+    type: requirement
+    title: Import types in meld.signature-manifest for kiln host imports
+    status: approved
+    category: interface
+    tags: [seam]
+    verification-criteria: seam-check --party pulseengine/meld exits 0 on this block
+    links:
+      - type: derives-from
+        target: SR-174
+      - type: derives-from
+        target: SR-80
+    description: |
+      meld's promise to kiln about the residual imports of a fused module.
+      Tracker: pulseengine/meld#769.
+
+      ```seam
+      format: 1
+      seam: meld-kiln/import-types
+      kind: wire
+      status: decided
+      provider:
+        repo: pulseengine/meld
+        promise: "a fused module carries, for every function import it leaves unresolved, the import's module::name, its interface and function name, its full WIT function type, and the canonical lower options it uses; an import meld cannot describe is listed with a reason, never guessed"
+      consumers:
+        - repo: pulseengine/kiln
+          binding: "kiln lifts and lowers a registered host interface's calls from these types (SR-133) and refuses an import whose type is missing or differs from the registration"
+      interface:
+        - kind: file
+          path: meld-core/src/signature_manifest.rs
+          symbols: ['pub const SECTION_NAME: &str = "meld.signature-manifest";', 'pub const VERSION: u32 = 1;']
+      options:
+        - {id: manifest-imports, summary: "add import entries to the existing meld.signature-manifest section (SR-80) beside the export entries"}
+        - {id: separate-section, summary: "a new custom section for import types, versioned on its own"}
+      recommendation: manifest-imports
+      decisions:
+        - summary: "manifest-imports: import entries in meld.signature-manifest, meld SR-174, release v0.78.0, ahead of kiln v0.11.0 (SR-133)"
+          option: manifest-imports
+          decided_by: "owner (kiln-host-start, readback confirmed via the coordinator)"
+          date: "2026-12-11"
+          ref: "kiln#769"
+        - summary: "additive `imports` and `omitted_imports` under VERSION 1; a VERSION 2 bump would make every released kiln refuse every manifest. Per import: module, field, interface (no $N suffix), function, wit (full structural type, resolved inline), core (read back from the emitted import section), flat_param_count, flat_result_count, retptr, memory, string_encoding, realloc, async, callback, and own/borrow plus the resource type per handle. No post_return. memory, encoding and realloc come from the same per-import lower resolution as --emit-import-map (#513)"
+          option: manifest-imports
+          decided_by: "meld and kiln agents"
+          date: "2026-12-11"
+          ref: "kiln#769"
+      ```
