@@ -440,76 +440,93 @@ fn ls_cp_6_separate_inputs_internalise_link() {
 }
 
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
 // Tier C (#297): execution on kiln — the safety-critical MCU-target runtime,
 // not just wasmtime. This is the "honest boundary" Tier A/B disclose.
 // ---------------------------------------------------------------------------
 
-/// Locate the `kilnd` binary: `MELD_KILND` override, else the conventional
-/// sibling-repo debug build. `None` (→ skip) when unavailable, mirroring the
-/// fixture-absent skips above.
-fn kilnd_path() -> Option<std::path::PathBuf> {
-    if let Ok(p) = std::env::var("MELD_KILND") {
+/// Locate the `kiln` binary, in this order: the `MELD_KILN` override, the
+/// one the project's varve pin dispatches (`varve which kiln`, first line),
+/// then the conventional sibling-repo debug build. kiln releases since 0.9
+/// ship `kiln` and no `kilnd`. `None` when none of them exists.
+fn kiln_path() -> Option<std::path::PathBuf> {
+    if let Ok(p) = std::env::var("MELD_KILN") {
         let p = std::path::PathBuf::from(p);
         if p.exists() {
             return Some(p);
         }
     }
+    if let Ok(out) = std::process::Command::new("varve")
+        .args(["which", "kiln"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        && out.status.success()
+        && let Some(line) = String::from_utf8_lossy(&out.stdout).lines().next()
+    {
+        let p = std::path::PathBuf::from(line.trim());
+        if p.exists() {
+            return Some(p);
+        }
+    }
     let conv =
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../kiln/target/debug/kilnd");
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../kiln/target/debug/kiln");
     conv.exists().then_some(conv)
 }
 
-/// Run a `--component` wasm on `kilnd` and report whether kiln executed it
-/// successfully. `None` when kilnd is unavailable (→ skip). `tag` only
-/// disambiguates the temp file (no `Date`/rand in tests — the caller-supplied
-/// tag is unique per fixture+role). Uses `std::process::Command` fully
-/// qualified to avoid the `wasmtime_wasi::...::Command` import above.
-fn run_on_kiln(wasm: &[u8], tag: &str) -> Option<bool> {
-    let kilnd = kilnd_path()?;
+/// Run a `--component` wasm on `kiln` and report whether it executed
+/// successfully. kiln 0.9 takes its options before the module
+/// (`kiln --component --wasi <module.wasm>`) and exits 0 on success and 1 on
+/// failure, so the exit status is the verdict. `tag` only disambiguates the
+/// temp file. Uses `std::process::Command` fully qualified to avoid the
+/// `wasmtime_wasi::...::Command` import above.
+fn run_on_kiln(kiln: &std::path::Path, wasm: &[u8], tag: &str) -> bool {
     let tmp = std::env::temp_dir().join(format!("meld_tierc_{tag}.wasm"));
-    std::fs::write(&tmp, wasm).ok()?;
-    let out = std::process::Command::new(&kilnd)
-        .arg(&tmp)
+    std::fs::write(&tmp, wasm).expect("write Tier C temp module");
+    let out = std::process::Command::new(kiln)
         .arg("--component")
         .arg("--wasi")
+        .arg(&tmp)
         .output()
-        .ok()?;
+        .expect("spawn kiln");
     let _ = std::fs::remove_file(&tmp);
-    let combined = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    // kilnd prints an explicit success/failure line; exit code alone is
-    // unreliable across its run modes.
-    Some(combined.contains("executed successfully") && !combined.contains("Execution failed"))
+    if !out.status.success() {
+        eprintln!(
+            "[{tag}] kiln exited {:?}: {}{}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+    out.status.success()
 }
 
 /// Tier C (#297): a meld-fused component must EXECUTE on kiln — the
 /// safety-critical MCU-target runtime — not only under wasmtime (Tier A/B).
 ///
 /// `#[ignore]`d: the meld→kiln seam runs a real meld-fused `--component` wrap
-/// (stubs, fused, fixup, caller core modules) on kilnd, and kiln has been
+/// (stubs, fused, fixup, caller core modules) on kiln, and kiln has been
 /// clearing it one layer at a time — meld's output is spec-valid throughout
-/// (the SAME artifact runs on wasmtime 41: "Hello wasm component world from
-/// C!", Tier A/B green), so each blocker is kiln-side.
+/// (the same artifact runs on wasmtime, Tier A/B green), so each blocker is
+/// kiln-side.
 ///
 /// Progression (each resolved kiln-side, then the next layer surfaced):
 /// kiln#364 (`_start` gate) resolved via kiln#374; kiln#382 (E5DC2 — the
 /// `resolve_command_entry` `-K` instance-import offset) resolved in kiln v0.4.0;
 /// current blocker `[Runtime][E0BBB] Export not found` (the run export resolves
 /// but its function isn't found), tracked on the multi-core umbrella kiln#375.
+/// Re-measured on kiln 0.9.1 (varve layer 2026.12.5): the three unfused
+/// originals exit 0, the fused ones exit 1 with E0BBB.
 ///
-/// Un-ignore when kiln#375 (and any E0BBB split) lands; it then pins the
-/// meld-to-kiln behavioural seam green. Pointed at the durable umbrella so it
-/// need not be re-pointed as kiln fixes each sub-layer.
+/// Run with `--ignored`, it fails when no kiln binary is found rather than
+/// passing without executing anything. Un-ignore when kiln#375 (and any
+/// E0BBB split) lands; it then pins the meld-to-kiln behavioural seam green.
 #[test]
-#[ignore = "blocked on kiln#375: meld-fused --component fails on kilnd with [Runtime][E0BBB] Export not found (the run export resolves but its function isn't found); the same artifact runs on wasmtime 41 so meld's output is spec-valid. kiln#364 (_start) and kiln#382 (E5DC2) are resolved; E0BBB is the current kiln-side layer, tracked on the multi-core umbrella kiln#375"]
+#[ignore = "blocked on kiln#375: meld-fused --component fails on kiln 0.9.1 with [Runtime][E0BBB] Export not found (the run export resolves but its function isn't found); the same artifact runs on wasmtime, so meld's output is spec-valid. kiln#364 (_start) and kiln#382 (E5DC2) are resolved; E0BBB is the current kiln-side layer, tracked on the multi-core umbrella kiln#375"]
 fn tier_c_fused_executes_on_kiln() {
-    if kilnd_path().is_none() {
-        eprintln!("skipping Tier C: kilnd not found (set MELD_KILND or build ../../kiln)");
-        return;
-    }
+    let kiln = kiln_path().expect(
+        "Tier C needs a kiln binary: set MELD_KILN, run `varve install` for the pinned layer, \
+         or build ../../kiln",
+    );
     let mut ran = 0usize;
     for &name in &[
         "release-0.2.0/hello_c_cli",
@@ -522,13 +539,9 @@ fn tier_c_fused_executes_on_kiln() {
         let tag = name.replace('/', "_");
         // Baseline: the unfused original must run on kiln, else a fused
         // failure can't be attributed to fusion.
-        match run_on_kiln(&orig, &format!("{tag}_orig")) {
-            Some(true) => {}
-            Some(false) => {
-                eprintln!("[{name}] unfused original did not execute on kiln; skipping");
-                continue;
-            }
-            None => return, // kilnd vanished mid-run
+        if !run_on_kiln(&kiln, &orig, &format!("{tag}_orig")) {
+            eprintln!("[{name}] unfused original did not execute on kiln; skipping");
+            continue;
         }
         let fused = fuse(
             &orig,
@@ -537,17 +550,17 @@ fn tier_c_fused_executes_on_kiln() {
             MemoryStrategy::MultiMemory,
         )
         .expect("fusing a single command component must succeed");
-        let ok = run_on_kiln(&fused, &format!("{tag}_fused")).expect("kilnd available (checked)");
         assert!(
-            ok,
-            "[{name}] meld-fused component must execute on kiln (kiln#364): \
+            run_on_kiln(&kiln, &fused, &format!("{tag}_fused")),
+            "[{name}] meld-fused component must execute on kiln (kiln#375): \
              the unfused original ran but the fused one did not"
         );
         ran += 1;
     }
     assert!(
         ran > 0,
-        "Tier C exercised no command fixtures (corpus missing in {FIXTURES_DIR}?)"
+        "Tier C exercised no command fixtures (corpus missing in {FIXTURES_DIR}, \
+         or no unfused original ran on kiln)"
     );
     eprintln!("Tier C: {ran} fused components executed on kiln ✓");
 }
