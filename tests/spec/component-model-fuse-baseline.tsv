@@ -11,7 +11,7 @@ test/async/cancel-delivery.wast	2	382	component	refused	msg:failed to parse comp
 test/async/cancel-not-delivered.wast	0	3	component	refused	msg:failed to parse component: requires the component model async stackful feature
 test/async/cancel-resumed-callback-switch.wast	0	10	component	refused	msg:failed to parse component: async `subtask.cancel` requires the component model async builtins feature
 test/async/cancel-resumed-callback-switch.wast	2	155	component	refused	msg:failed to parse component: requires the component model async stackful feature
-test/async/cancel-stream.wast	0	7	component	fused	-
+test/async/cancel-stream.wast	0	7	component	refused	#666
 test/async/cancel-stream.wast	2	227	component-definition	refused	msg:failed to parse component: async `stream.cancel-read` requires the component model async builtins feature
 test/async/cancel-subtask.wast	0	8	component	refused	msg:failed to parse component: async `subtask.cancel` requires the component model async builtins feature
 test/async/cancel-subtask.wast	2	210	component	fused	-
@@ -20,16 +20,16 @@ test/async/cancel-targeted-resume.wast	2	106	component	refused	msg:failed to par
 test/async/cancel-targeted-resume.wast	4	285	component	refused	msg:failed to parse component: async `subtask.cancel` requires the component model async builtins feature
 test/async/cancel-targeted-resume.wast	6	465	component	refused	msg:failed to parse component: async `subtask.cancel` requires the component model async builtins feature
 test/async/cancel-targeted-resume.wast	8	613	component	refused	msg:failed to parse component: async `subtask.cancel` requires the component model async builtins feature
-test/async/closed-stream.wast	0	4	component-definition	fused	-
+test/async/closed-stream.wast	0	4	component-definition	refused	#666
 test/async/cross-abi-calls.wast	0	4	component-definition	refused	#548
-test/async/cross-task-future.wast	0	2	component	fused	-
+test/async/cross-task-future.wast	0	2	component	refused	#664
 test/async/deadlock.wast	0	4	component	refused	#548
 test/async/dont-block-start.wast	0	3	assert_trap-instantiate	fused	-
 test/async/dont-block-start.wast	1	24	assert_trap-instantiate	refused	#664
-test/async/drop-cross-task-borrow.wast	0	9	component-definition	fused	-
-test/async/drop-stream.wast	0	7	component-definition	fused	-
+test/async/drop-cross-task-borrow.wast	0	9	component-definition	refused	#664
+test/async/drop-stream.wast	0	7	component-definition	refused	#666
 test/async/drop-subtask.wast	0	5	component	fused	-
-test/async/drop-waitable-set.wast	0	5	component	fused	-
+test/async/drop-waitable-set.wast	0	5	component	refused	#664
 test/async/dtor-context-is-zero.wast	0	6	component	fused	-
 test/async/dtor-context-is-zero.wast	2	57	component	refused	#548
 test/async/during-sync-call-blocking-ops.wast	0	6	component	fused	-
@@ -53,10 +53,10 @@ test/async/forward.wast	90	1197	component-definition	refused	msg:failed to parse
 test/async/forward.wast	93	1444	assert_invalid	invalid-refused	-
 test/async/forward.wast	94	1450	assert_invalid	invalid-refused	-
 test/async/future-completion-order.wast	0	2	component-definition	fused	-
-test/async/futures-must-write.wast	0	5	component	fused	-
+test/async/futures-must-write.wast	0	5	component	refused	#666
 test/async/futures-must-write.wast	3	121	component-definition	refused	msg:failed to parse component: async `future.cancel-read` requires the component model async builtins feature
 test/async/idle-drop.wast	0	7	component-definition	fused	-
-test/async/idle-drop.wast	1	294	component-definition	fused	-
+test/async/idle-drop.wast	1	294	component-definition	refused	#666
 test/async/partial-stream-copies.wast	0	7	component	refused	#548
 test/async/partial-stream-copies.wast	2	242	component-definition	fused	-
 test/async/passing-resources.wast	0	7	component	refused	#142
@@ -77,8 +77,8 @@ test/async/self-switch-traps.wast	0	3	component-definition	fused	-
 test/async/switch-to-ready-callback.wast	0	16	component-definition	fused	-
 test/async/sync-barges-in.wast	0	6	component-definition	refused	msg:failed to parse component: requires the component model async stackful feature
 test/async/sync-streams.wast	0	7	component	refused	#548
-test/async/trap-if-block-and-sync.wast	0	5	component-definition	fused	-
-test/async/trap-if-done.wast	0	15	component-definition	fused	-
+test/async/trap-if-block-and-sync.wast	0	5	component-definition	refused	#664
+test/async/trap-if-done.wast	0	15	component-definition	refused	#666
 test/async/trap-if-sync-and-waitable-set.wast	0	8	component-definition	refused	msg:failed to parse component: async `subtask.cancel` requires the component model async builtins feature
 test/async/trap-if-transfer-in-waitable-set.wast	0	6	component-definition	fused	-
 test/async/validate-no-async-abi-for-sync-type.wast	0	1	assert_invalid	invalid-refused	-
@@ -258,7 +258,7 @@ test/linking/unit.wast	189	1661	component	fused	-
 test/linking/unit.wast	19	101	component	fused	-
 test/linking/unit.wast	191	1693	component	fused	-
 test/linking/unit.wast	195	1733	component	refused	#731
-test/linking/unit.wast	198	1787	component	fused	-
+test/linking/unit.wast	198	1787	component	refused	#597
 test/linking/unit.wast	202	1830	component	fused	-
 test/linking/unit.wast	204	1846	component	fused	-
 test/linking/unit.wast	208	1869	component	fused	-
@@ -832,7 +832,7 @@ test/values/numerics.wast	0	6	component	fused	-
 test/values/numerics.wast	11	132	component	fused	-
 test/values/numerics.wast	15	167	component-definition	fused	-
 test/values/numerics.wast	2	69	component	fused	-
-test/values/numerics.wast	22	202	component	fused	-
+test/values/numerics.wast	22	202	component	refused	#597
 test/values/numerics.wast	24	306	component	fused	-
 test/values/numerics.wast	9	87	component	fused	-
 test/values/post-return.wast	0	4	component-definition	refused	msg:failed to parse component: `stream.forward` requires the component model forward feature

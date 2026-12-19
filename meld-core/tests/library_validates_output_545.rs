@@ -65,7 +65,7 @@ fn library_validation_does_not_refuse_valid_output() {
     // A component the baseline records as `fused`: validation on by default
     // must leave it alone. Without this, "refuse everything" would pass the
     // test above.
-    let input = first_component("async/cancel-stream.wast");
+    let input = first_component("async/wait-during-callback.wast");
     let out = fuse(&input, true).expect("valid output is returned");
     meld_core::validate_output(&out, false).expect("and it validates");
 }
