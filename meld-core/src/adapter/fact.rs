@@ -8270,7 +8270,8 @@ impl FactStyleGenerator {
     ///   +0                : callee_ptr        (allocated buffer in callee memory)
     ///   +1 ..+1+N         : dest_ptr per (ptr,len) pair
     ///   +1+N              : loop_counter       (only if a pair has inner resources)
-    ///   last              : pair_len scratch   (only if there is ≥1 pair)
+    ///   next              : pair_len scratch   (only if there is ≥1 pair)
+    ///   rest              : see [`Self::params_area_conditional_scratch_count`]
     fn params_area_copy_scratch_count(site: &AdapterSite) -> u32 {
         let ptr_pair_offsets = &site.requirements.params_area_pointer_pair_offsets;
         let copy_layouts = &site.requirements.params_area_copy_layouts;
@@ -8283,7 +8284,21 @@ impl FactStyleGenerator {
         });
         let loop_counter_count = if has_inner_resources { 1u32 } else { 0 };
         let pair_len_scratch_count = if num_ptr_pairs > 0 { 1u32 } else { 0 };
-        1 + num_ptr_pairs + loop_counter_count + pair_len_scratch_count
+        1 + num_ptr_pairs
+            + loop_counter_count
+            + pair_len_scratch_count
+            + Self::params_area_conditional_scratch_count(site)
+    }
+
+    /// The last part of that block, for the conditional pairs: source pointer,
+    /// length, destination pointer, then 4 locals per nesting level.
+    fn params_area_conditional_scratch_count(site: &AdapterSite) -> u32 {
+        let conds = &site.requirements.params_area_conditional_pairs;
+        if conds.is_empty() {
+            0
+        } else {
+            3 + 4 * Self::max_cond_fixup_depth(conds)
+        }
     }
 
     /// Emit Phases 1–3.5 of the params-area cross-memory copy: allocate a buffer
@@ -8562,6 +8577,70 @@ impl FactStyleGenerator {
                 func.instruction(&Instruction::End); // end loop
                 func.instruction(&Instruction::End); // end block
             }
+        }
+
+        // --- Phase 3b (SR-178): the pairs in the payload of an option, result
+        // or variant. Copied only when the discriminants select that payload;
+        // otherwise these bytes are another payload's, or nothing's.
+        let cond_ptr_local = scratch_base + Self::params_area_copy_scratch_count(site)
+            - Self::params_area_conditional_scratch_count(site);
+        let cond_len_local = cond_ptr_local + 1;
+        let cond_dest_local = cond_ptr_local + 2;
+        for cond in &site.requirements.params_area_conditional_pairs {
+            let at = |offset: u32| wasm_encoder::MemArg {
+                offset: offset as u64,
+                align: 2,
+                target: wasm_encoder::MemArgTarget::Memory(options.callee_memory),
+                ordering: None,
+            };
+            let utf16 = options.caller_string_encoding == StringEncoding::Utf16;
+            let byte_mult = cond.copy_layout.unit_bytes(utf16);
+            let is_compact_utf16 =
+                options.caller_string_encoding == StringEncoding::Latin1 && byte_mult == 1;
+            let string_align = if is_compact_utf16 || (utf16 && byte_mult == 2) {
+                2
+            } else {
+                1
+            };
+            let align = cond
+                .copy_layout
+                .list_element_align()
+                .unwrap_or(string_align);
+
+            emit_conditional_guard_chain_byte(func, cond, callee_ptr_local, options.callee_memory);
+            func.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
+            for (offset, local) in [(0, cond_ptr_local), (4, cond_len_local)] {
+                func.instruction(&Instruction::LocalGet(callee_ptr_local));
+                func.instruction(&Instruction::I32Load(at(cond.ptr_position + offset)));
+                func.instruction(&Instruction::LocalSet(local));
+            }
+            emit_overflow_guard(func, cond_len_local, byte_mult);
+            emit_checked_realloc(func, callee_realloc, cond_dest_local, align, |b| {
+                emit_copy_byte_count(b, cond_len_local, byte_mult, is_compact_utf16);
+            });
+            func.instruction(&Instruction::LocalGet(cond_dest_local));
+            func.instruction(&Instruction::LocalGet(cond_ptr_local));
+            emit_copy_byte_count(func, cond_len_local, byte_mult, is_compact_utf16);
+            func.instruction(&Instruction::MemoryCopy {
+                src_mem: options.caller_memory,
+                dst_mem: options.callee_memory,
+            });
+            Self::emit_conditional_inner_fixup(
+                func,
+                cond,
+                cond_ptr_local,
+                cond_dest_local,
+                cond_len_local,
+                options.caller_memory,
+                options.callee_memory,
+                callee_realloc,
+                cond_dest_local + 1,
+                options.caller_string_encoding,
+            );
+            func.instruction(&Instruction::LocalGet(callee_ptr_local));
+            func.instruction(&Instruction::LocalGet(cond_dest_local));
+            func.instruction(&Instruction::I32Store(at(cond.ptr_position)));
+            func.instruction(&Instruction::End);
         }
 
         // --- Phase 3.5: Convert borrow resource handles inside the buffer ---

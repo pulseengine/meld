@@ -4842,3 +4842,22 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-12-11T13:30:00Z
+
+  - id: SR-178
+    type: sw-req
+    title: "A list or string in the payload of an option, result or variant is copied when the parameters travel as a block"
+    status: implemented
+    release: v0.78.0
+    description: "When a call has more than 16 flat parameter values and the two components have separate memories, meld shall copy every list and string the parameters hold, including those in the payload of an option, result or variant, into the callee's memory. It shall do so only when the discriminants select that payload."
+    links:
+      - type: derives-from
+        target: SYS-4
+    fields:
+      verification-criteria: >
+        Fails if, for any case in params_area_conditional_lists.rs, the fused
+        call gives another result than the unfused one, under multi memory or
+        with the two components in separate --domain groups.
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-6
+      timestamp: 2026-12-22T23:00:00Z
