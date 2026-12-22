@@ -1358,7 +1358,7 @@ impl Fuser {
             return Err(Error::SafetyProfileViolation(
                 "`--memory auto` infers the inter-component isolation model, which is a \
                  safety-relevant property (ADR-4: explicit, not auto). State it explicitly: \
-                 `--memory multi` (one memory per component — isolation preserved) or \
+                 `--memory multi` (one memory per component) or \
                  `--memory shared` (one address space; add `--address-rebase`, and build every \
                  input with `--emit-relocs`)."
                     .to_string(),

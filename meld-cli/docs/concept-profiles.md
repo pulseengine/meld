@@ -26,7 +26,7 @@ Enforced today:
   memory strategy selects the inter-component isolation model — one shared
   address space, or one memory per component — which decides whether a fault in
   one component can reach another component's state. That is not a decision a
-  build should inherit silently. Pass `--memory multi` (isolation preserved) or
+  build should inherit silently. Pass `--memory multi` (one memory per component) or
   `--memory shared` (single address space; add `--address-rebase`, and build
   every input with `--emit-relocs`).
 
