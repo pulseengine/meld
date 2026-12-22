@@ -758,6 +758,9 @@ pub struct AdapterRequirements {
     /// Copy layouts for params-area pointer pairs (parallel to
     /// `params_area_pointer_pair_offsets`).
     pub params_area_copy_layouts: Vec<CopyLayout>,
+    /// SR-178: `(ptr, len)` pairs in the params area that sit in the payload
+    /// of an option, result or variant. Positions are byte offsets.
+    pub params_area_conditional_pairs: Vec<ConditionalPointerPair>,
     /// Layout of all slots in the params area (for params-ptr convention).
     /// Used to identify scalar and pointer-pair slots for copying.
     pub params_area_slots: Vec<ReturnAreaSlot>,
@@ -5366,6 +5369,8 @@ impl Resolver {
                                                     to_component,
                                                     &callee_resource_map,
                                                 );
+                                                requirements.params_area_conditional_pairs = to_component
+                                                    .conditional_pointer_pair_params_area_positions(comp_params);
                                                 requirements.params_area_slots =
                                                     to_component.params_area_slots(comp_params);
                                                 requirements.params_area_resource_positions =
@@ -5716,6 +5721,10 @@ impl Resolver {
                                                 .pointer_pair_params_byte_offsets(comp_params);
                                         requirements.params_area_copy_layouts =
                                             collect_param_copy_layouts(to_component, comp_params);
+                                        requirements.params_area_conditional_pairs = to_component
+                                            .conditional_pointer_pair_params_area_positions(
+                                                comp_params,
+                                            );
                                         requirements.params_area_slots =
                                             to_component.params_area_slots(comp_params);
                                     }

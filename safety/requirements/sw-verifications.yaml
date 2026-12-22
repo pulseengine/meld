@@ -2539,3 +2539,17 @@ artifacts:
       created-by: ai-assisted
       model: claude-opus-5-5
       timestamp: 2026-12-12T12:00:00Z
+
+  - id: SWV-188
+    type: sw-verification
+    title: "Verification of SR-178: conditional lists in the params block, fused and unfused"
+    status: implemented
+    release: v0.78.0
+    description: "meld-core/tests/params_area_conditional_lists.rs runs eleven cases unfused under wasmtime and fused under multi memory and with two --domain groups, each with a plain result and with a result that is also returned through memory. The callee's memory holds other values, so a list that was not copied is seen. In cases with an unselected payload the payload bytes are arbitrary. A string between components with different encodings must arrive right or be refused. Without the copy, and without the check of the discriminant, the test fails."
+    links:
+      - type: verifies
+        target: SR-178
+    provenance:
+      created-by: ai-assisted
+      model: claude-opus-5-6
+      timestamp: 2026-12-22T23:00:00Z

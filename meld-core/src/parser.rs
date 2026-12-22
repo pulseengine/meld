@@ -3833,6 +3833,21 @@ impl ParsedComponent {
         out
     }
 
+    /// SR-178: conditional pointer pairs in the params area, by byte offset.
+    pub fn conditional_pointer_pair_params_area_positions(
+        &self,
+        params: &[(String, ComponentValType)],
+    ) -> Vec<crate::resolver::ConditionalPointerPair> {
+        let mut out = Vec::new();
+        let mut byte_offset = 0u32;
+        for (_, ty) in params {
+            byte_offset = align_up(byte_offset, self.canonical_abi_align(ty));
+            self.collect_conditional_result_pointers(ty, byte_offset, &[], &mut out);
+            byte_offset += self.canonical_abi_element_size(ty);
+        }
+        out
+    }
+
     /// Collect conditional pointer pairs for flat params.
     /// For option<T> where T contains pointers: disc at base, payload at base+1.
     ///
