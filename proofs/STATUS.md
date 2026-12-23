@@ -56,7 +56,7 @@ harnesses for Canonical-ABI invariants (#218 inc 1, SR-40, v0.30.0):
 | `total_flat_params_saturating_monotone` | `total_flat_params` is panic-free and monotone (LS-P-9) | VERIFICATION SUCCESSFUL (local, 2026-06-11) |
 | `ring_cursor_invariant_inductive` | #141 stream-bridge ring-cursor model preserves `fill <= CAP` inductively under u32 wraparound, both wrapping-copy segments in-bounds (parameters compile-tied to the emitter's constants) | VERIFICATION SUCCESSFUL (local, 2026-06-11) |
 
-Run via `cargo kani --harness <name>`; local evidence only — smithy CI
+Run via `cargo kani --harness <name>`; local evidence only — our CI
 runners do not ship the Kani toolchain (CI wiring is follow-up under
 #218). Honest CBMC scope cuts, recorded in-module: nondet
 leaf/container and aggregate-padding harnesses for the
