@@ -319,8 +319,9 @@ in the finding report.
 
 ### Rocq Formal Verification
 
-This project uses Rocq 9.0 (formerly Coq) for formal verification of the fusion
-pipeline. Proofs are built via Bazel using `rules_rocq_rust`, which provides
+This project uses Rocq 9.0 (formerly Coq) for proofs about hand-written models of
+parts of the fusion pipeline. No proof is about the Rust code itself; see
+`proofs/STATUS.md` for the limits, and do not claim more than it does. Proofs are built via Bazel using `rules_rocq_rust`, which provides
 both the Rocq toolchain and `rocq-of-rust` for Rust-to-Rocq translation.
 
 #### Rocq 9.0 Migration from Coq 8.x
@@ -497,7 +498,7 @@ in `fold_left_add_nonneg_ge` and related lemmas.
 
 #### rocq-of-rust Translation
 
-Rust code is translated to Rocq via `coq_of_rust_library` rules. See
+The simplified extracts in `proofs/rust_verified/` are translated to Rocq via `coq_of_rust_library` rules. See
 `proofs/rust_verified/BUILD.bazel`:
 
 ```starlark
@@ -516,8 +517,8 @@ rocq_library(
 )
 ```
 
-The translated code uses the rocq-of-rust runtime library. Proofs then
-bridge between the translated Rust and pure-model specifications.
+The translated code uses the rocq-of-rust runtime library. No proof imports it
+yet: the proofs in `proofs/rust_verified/` are about models written by hand.
 
 #### Common Pitfalls and Solutions
 
@@ -610,7 +611,7 @@ There are zero `Admitted` theorems, zero `admit` tactics, and zero
 | `proofs/rewriter/`       | `meld-core/src/rewriter.rs`| Rewrite passes                 |
 | `proofs/segments/`       | `meld-core/src/segments.rs`| Segment layout                 |
 | `proofs/attestation/`    | `meld-core/src/attestation.rs`| Attestation integrity       |
-| `proofs/rust_verified/`  | (special)                  | Rust-to-Rocq translated proofs |
+| `proofs/rust_verified/`  | (special)                  | Simplified Rust extracts and proofs about hand-written models of them |
 | `proofs/spec/`           | (specifications)           | Core spec definitions          |
 | `proofs/transformations/`| (specs for transforms)     | Transform correctness specs    |
 

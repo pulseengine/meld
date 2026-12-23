@@ -7,16 +7,17 @@ See [`ARCHITECTURE.md`](ARCHITECTURE.md) for the 5-stage pipeline overview
 
 ## Verification & validation
 
-meld combines three layers of static checks:
+meld combines three layers of checks:
 
-| Layer | What it proves | Where it runs |
+| Layer | What it covers | Where it runs |
 |-------|----------------|---------------|
-| Rocq proofs (`proofs/`) | Semantic preservation of fusion at the IR level (28 theorems covering `fusion_spec.v`, `merger_core_proofs.v`, `resolver_core_proofs.v`). | `make -C proofs` (separate Rocq toolchain) |
+| Rocq proofs (`proofs/`) | Hand-written models of resolving and merging: import resolution, instantiation order, index remapping. They are not about the Rust code, and not about addresses, loaded or stored values, or the separation of components in one shared memory. Limits: [`proofs/STATUS.md`](https://github.com/pulseengine/meld/blob/main/proofs/STATUS.md). | `bazel build //proofs/...` (needs Nix) |
 | Kani harnesses (`tests/kani_*.rs` + `src/merger.rs::kani_proofs`) | Bounded model checking on the Rust impl edges (no panics, index arithmetic, termination). | `cargo kani --package meld-core` |
 | proptest harnesses (`tests/proptest_*.rs`) | Random well-formed input round-trips for the parser/merger pipeline. | `cargo test --release` (gated under regular CI) |
 
-The Rocq layer covers the mathematical model; the Kani and proptest layers
-cover "the Rust impl actually implements that model" on bounded inputs.
+The Rocq layer covers a mathematical model. The Kani and proptest layers check
+some properties of the Rust code on bounded inputs; they do not show that the
+code implements the model.
 See issue [#102](https://github.com/pulseengine/meld/issues/102) for the
 V&V coverage rationale.
 

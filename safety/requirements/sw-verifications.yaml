@@ -1274,8 +1274,8 @@ artifacts:
       record reached through `use` is copied in full across memories (executes to
       26, where a short copy yields 7); the same record bridges within one memory
       (the same-memory convention bridge, also 26); both memory strategies agree with each other and
-      with the unfused component, since fusion is semantics-preserving and a
-      strategy that changes the answer is a defect either way; and the parser
+      with the unfused component, since fusion shall not change an answer and a
+      strategy that does is a defect either way; and the parser
       captures instance-type exports at all, which is the contract the resolver's
       exact-sizing check depends on.
       The fixture returns the SECOND of two exported records deliberately: a type

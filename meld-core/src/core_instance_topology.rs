@@ -8,7 +8,7 @@
 //!
 //! ## The idea: turn N instances into N distinct modules
 //!
-//! The merger's index-space machinery is already proven correct for **N distinct
+//! The merger's index-space machinery already handles **N distinct
 //! modules** — it allocates each module its own functions / memories / tables /
 //! globals and rebases every index, keying its merge maps by
 //! `(component_idx, module_idx, local_idx)`. "The same module instantiated N
@@ -52,7 +52,7 @@ use std::collections::HashSet;
 /// reference the fresh module index. Returns the number of duplicate modules
 /// synthesized (0 = the component was left unchanged).
 ///
-/// See the module docs for why this reuses the merger's proven per-module
+/// See the module docs for why this reuses the merger's existing per-module
 /// machinery and cannot share mutable state or overwrite merge-map entries.
 pub fn expand_multiply_instantiated_modules(component: &mut ParsedComponent) -> usize {
     let mut seen: HashSet<u32> = HashSet::new();

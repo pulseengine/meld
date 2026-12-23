@@ -195,33 +195,24 @@ flowchart TD
 
 ## Connection to Formal Proofs
 
-Each stage has corresponding formal verification:
+Some stages have a model written by hand in Rocq, with proofs about the model.
+No proof is about the Rust code itself. Tests and reading connect the two.
 
-```mermaid
-flowchart TD
-    subgraph Implementation
-        Parse --> Resolve --> Merge --> Adapt --> Encode
-    end
+**What the proofs cover, in a model:**
+- Resolve: instantiation order, cycle detection, import resolution
+- Merge: index remapping
+- Adapt: lift/lower roundtrip for primitive types
 
-    subgraph Proofs
-        Parse_Proofs --> Resolve_Proofs --> Merge_Proofs --> Adapt_Proofs
-    end
-
-    Implementation -->|verified by| Proofs
-```
-
-**What's proven:**
-- Parse: Input validation correctness
-- Resolve: Dependency graph correctness
-- Merge: Index remapping safety
-- Adapt: Call semantics preservation
+The model does not follow addresses or the values that are loaded and stored.
+It makes no statement about components in one shared memory. Parse and Encode
+have no proofs. See [`proofs/STATUS.md`](../proofs/STATUS.md) for the limits.
 
 ## Key Design Principles
 
 1. **Deterministic:** Same inputs → same output
 2. **Fail-fast:** Errors detected immediately
-3. **Memory safe:** Rust + formal proofs
-4. **Semantic preservation:** Fused module behaves like original
+3. **Memory safe:** Written in Rust
+4. **Semantic preservation (the goal):** The fused module shall behave like the original. Tests check this; it is not proved
 5. **Modular:** Clear separation between stages
 
 ## Practical Example

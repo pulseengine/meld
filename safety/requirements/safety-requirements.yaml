@@ -2080,7 +2080,7 @@ artifacts:
       pre-resolve normalization (`core_instance_topology::
       expand_multiply_instantiated_modules`) that deep-clones a module per
       extra instantiation and rewrites the instantiation to the clone — reusing
-      the merger's index-remapping machinery already proven correct for N
+      the merger's index-remapping machinery, which already handles N
       distinct modules. When active, this SUPERSEDES the SR-31 reject for the
       supported cases; SR-31's fail-fast remains for any residual meld cannot
       duplicate soundly. SCOPE (#364): support is gated to explicit

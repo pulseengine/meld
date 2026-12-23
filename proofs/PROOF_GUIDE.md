@@ -18,11 +18,12 @@ A beginner-friendly introduction to Meld's Rocq proofs for developers with compu
 
 ### What is Formal Verification?
 
-Formal verification uses mathematical proofs to demonstrate that software behaves correctly according to its specification. For Meld, this means proving that:
+Formal verification uses mathematical proofs to show that a model of a system has certain properties. Meld's proofs are about models written by hand, not about its Rust code. The aims are:
 
-- **Fusion preserves semantics**: The fused module behaves identically to the original composed components
+- **Fusion preserves semantics**: The fused module behaves like the original composed components
 - **Transformations are correct**: Each step (merging, resolving, adapter generation) maintains program correctness
-- **Edge cases are handled**: Memory references, function calls, and traps work as expected
+
+The proofs reach these aims only in part. The models do not follow addresses or the values that are loaded and stored, and the simulation theorem does not apply to components in one shared memory. [`STATUS.md`](STATUS.md) lists the limits.
 
 ### Why Verify Meld?
 
@@ -32,14 +33,14 @@ WebAssembly component fusion is complex:
 - Index remapping that must preserve references
 - Topological sorting for dependency resolution
 
-Formal verification gives us **mathematical certainty** that fusion works correctly in all cases.
+A proof covers all cases of the model. Whether the Rust code does what the model says is checked by tests and by reading.
 
 ### Verification vs. Testing
 
 | Aspect | Testing | Formal Verification |
 |--------|---------|---------------------|
-| Coverage | Limited to test cases | All possible cases |
-| Certainty | High confidence | Mathematical proof |
+| Coverage | Limited to test cases, on the real program | All possible cases of the model |
+| Certainty | High confidence | Mathematical proof about the model |
 | Complexity | Handles simple cases well | Essential for complex systems |
 | Maintenance | Easy to add tests | Requires proof expertise |
 
@@ -183,8 +184,8 @@ flowchart TD
 
         subgraph RustVerified[rust_verified/ - Extracted Rust Code]
             direction TB
-            merger_core[merger_core.rs] -->|extracted to Rocq| rust_proofs
-            index_map[index_map.rs] -->|extracted to Rocq| rust_proofs
+            merger_core[merger_core.rs] -->|modelled by hand| rust_proofs
+            index_map[index_map.rs] -->|modelled by hand| rust_proofs
         end
 
         guide[PROOF_GUIDE.md]
@@ -202,7 +203,7 @@ flowchart TD
 **Directory Structure:**
 - `spec/`: Core specifications and semantics (WebAssembly model, component model, fusion semantics)
 - `transformations/`: Transformation-specific proofs (merge correctness, resolve correctness, adapter correctness)
-- `rust_verified/`: Rust code extracted to Rocq using `rocq-of-rust` for verification
+- `rust_verified/`: Simplified Rust extracts, and proofs about hand-written models of them
 - `PROOF_GUIDE.md`: This documentation guide
 
 ### The Proof Pipeline
@@ -212,7 +213,7 @@ flowchart LR
     A[Specify] -->|define semantics| B[Implement]
     B -->|write transformation| C[Prove]
     C -->|construct proof| D[Verify]
-    D -->|Rocq checks| E[Trusted Code]
+    D -->|Rocq checks| E[Checked Model]
 
     classDef buildFill fill:#f9f,stroke:#333;
     classDef runtimeFill fill:#bbf,stroke:#333;
@@ -222,8 +223,8 @@ flowchart LR
 ```
 
 1. **Specify**: Define what correct behavior means (semantics)
-2. **Implement**: Write the transformation in Rocq (or extract from Rust)
-3. **Prove**: Show the implementation meets the specification
+2. **Model**: Write a model of the transformation in Rocq
+3. **Prove**: Show the model meets the specification
 4. **Verify**: Use Rocq to check all proofs are valid
 
 ### How Proofs Relate to Rust Code
@@ -231,9 +232,9 @@ flowchart LR
 Meld uses a hybrid approach:
 - **Rust implementation**: The actual fusion engine (`meld-core/`)
 - **Rocq specification**: Formal definition of correct behavior
-- **Proof connection**: Some Rust code is extracted to Rocq for verification
+- **Connection**: Tests and reading; no proof uses translated Rust code yet
 
-The `rust_verified/` directory contains Rust code that has been translated to Rocq using `rocq-of-rust`.
+The `rust_verified/` directory contains simplified extracts of the Rust code. `rocq-of-rust` translates them to Rocq, but the proofs there are about models written by hand.
 
 ## Understanding the Proofs
 
@@ -243,26 +244,24 @@ Let's break down a typical theorem from Meld:
 
 ```rocq
 Theorem fusion_preserves_semantics :
-  forall (cc : ComponentCollection) (fr : FunctionRemapping) (ces : ComponentExecutionState),
-  forall (fes : FusedExecutionState) (ms : MemoryState),
-  component_collection_corresponds cc fr ces fes ms ->
-  result_state_corresponds cc fr ces fes ms ->
-  (component_collection_step cc ces = Some (cc', ces')) ->
-  (fused_module_step (fused_module cc fr) fes = Some fes') ->
-  component_collection_corresponds cc' fr ces' fes' ms.
+  forall cc config fr,
+    well_formed_composition cc ->
+    fusion_correct cc config fr ->
+    forward_simulation_with_rewrite cc fr /\
+    trap_simulation cc fr.
 ```
 
 This theorem states:
-- **For all** component collections `cc`, function remappings `fr`, etc.
-- **If** the component collection and fused module correspond (`component_collection_corresponds`)
-- **And if** the result states correspond (`result_state_corresponds`)
-- **And if** the component collection can take a step to `cc', ces'`
-- **And if** the fused module can take a step to `fes'`
-- **Then** the new states also correspond
+- **For all** composed components `cc`, configurations `config` and fusion results `fr`
+- **If** the composition is well formed
+- **And if** the fusion result has the listed properties (`fusion_correct`: valid and injective remaps, disjoint memory layout, rewritable bodies)
+- **Then** each step of the composition has a matching step in the fused module, and a trap state of the composition corresponds to a trap state of the fused module
 
-In plain English: "If the component collection and fused module start in corresponding states and both can execute one step, their resulting states will also correspond."
+Note what it assumes: `fusion_correct` requires that no two memories share an index, so the theorem does not apply when two or more memories go into one shared memory.
 
 ### Proof Structure Example
+
+This is a sketch of the shape of a simulation proof, not a proof from the repository:
 
 ```rocq
 Proof.
@@ -294,7 +293,7 @@ Qed.
 
 1. **Forward Simulation**: Show that each step of the original system corresponds to a step in the transformed system
 2. **Injectivity Proofs**: Show that mappings preserve uniqueness
-3. **Trap Equivalence**: Show that errors occur in the same situations
+3. **Trap Simulation**: Relate errors in the original to errors in the transformed system
 4. **Index Remapping**: Show that function/memory references are correctly updated
 
 ### Deep Dive: Tactics in Action
@@ -398,33 +397,31 @@ Qed.
 
 ### 1. Fusion Preserves Semantics (`fusion_preserves_semantics`)
 
-**What it proves**: The fused module behaves identically to the original component collection.
+**What it says**: In the model, each step of the original component collection has a matching step in the fused module (forward direction only).
 
-**Why it matters**: This is the core correctness property - fusion doesn't change program behavior.
+**What it does not say**: Anything about addresses, about loaded or stored values, or about components in one shared memory.
 
-**Proof approach**: Forward simulation showing each component collection step corresponds to a fused module step.
+**Proof approach**: Combines the two theorems 3 and 4 below.
 
 ### 2. Generate Adapters Correct (`generate_adapters_correct`)
 
-**What it proves**: The adapter generation process produces correct trampolines for cross-component calls.
+**What it says**: If every adapter has a valid target, body and type, then the result as a whole has these properties.
 
-**Why it matters**: Adapters handle memory copying, string transcoding, and function dispatch.
-
-**Proof approach**: Show that generated adapters preserve call semantics and handle all edge cases.
+**What it does not say**: That the adapters meld generates have them. These are assumptions of the theorem; tests check the adapters.
 
 ### 3. Fusion Forward Simulation (`fusion_forward_simulation`)
 
-**What it proves**: The fused module can simulate the component collection step-by-step.
+**What it says**: Each step of the component collection has a matching step in the fused module, which uses the matching function, memory, table or global.
 
-**Why it matters**: Ensures that fusion doesn't introduce new behaviors or remove existing ones.
+**What it does not say**: That the fused module has no additional behaviors. Only the forward direction is proved.
 
-**Proof approach**: Structural induction over execution traces with case analysis on each operation type.
+**Proof approach**: Case analysis on each operation type.
 
 ### 4. Fusion Trap Simulation (`fusion_trap_simulation`)
 
-**What it proves**: If the composed component traps, the fused module also traps (forward direction).
+**What it says**: If the composed component can trap, the fused module can trap (forward direction).
 
-**Why it matters**: Fusion shouldn't mask errors — any trap in the original is preserved in the fused output.
+**What it does not say**: In the model, one trap rule applies to every fused state. So the result is true for any fused program and carries no information about it.
 
 **Proof approach**: Case analysis on all trapping operations with correspondence proofs. The backward direction (fused traps → composed traps) is not provable because fused OOB conditions may involve memories from non-active source modules.
 
@@ -589,15 +586,15 @@ bazel build //proofs/...
    - Design decisions and trade-offs in the proof structure
 
 3. **[Rust Implementation](../../meld-core/)**
-   - The actual fusion engine being verified
+   - The actual fusion engine
 
 ## Glossary
 
-**Admitted**: A theorem marked as true without proof (Meld currently has 0 — all proofs are fully closed)
+**Admitted**: A theorem marked as true without proof (Meld currently has 0)
 
-**Correspondence**: A relation showing two states are equivalent
+**Correspondence**: A relation between a state of the original and a state of the fused module
 
-**Forward Simulation**: Proof technique showing step-by-step equivalence
+**Forward Simulation**: Proof technique showing that each step of one system has a matching step in the other
 
 **Injective**: A function that preserves uniqueness (no collisions)
 

@@ -37,7 +37,7 @@ smaller codebase.
 | Resolver | `resolver.rs` | 546 | `resolver/resolver.v`, `resolve/resolve_spec.v` | 1,447 | Covered | Topo sort correctness, dependency resolution soundness, adapter site identification |
 | Merger | `merger.rs` | 2,189 | `merge/*.v` (6 files), `rust_verified/merger_core_proofs.v` | 4,364 | Covered | Index remap injectivity/completeness/boundedness, memory layout disjointness (whole declared memories, one module after the other without gaps; not stacks, packing, `--share-stack`, `--domain` or data alignment, which only tests cover), type/func/table/mem/global/elem/data merge correctness, import resolution refinement |
 | Rewriter | `rewriter.rs` | 979 | `rewriter/rewriter.v` | 7 | Placeholder | — |
-| Adapters | `adapter/*.rs` | 1,638 | `adapter/adapter.v`, `adapter/adapter_spec.v` | 806 | Covered | Canonical ABI specification, string encoding, adapter type correctness, crossing adapter semantics preservation, lift/lower roundtrip |
+| Adapters | `adapter/*.rs` | 1,638 | `adapter/adapter.v`, `adapter/adapter_spec.v` | 806 | Covered | Canonical ABI specification, string encoding, adapter type correctness, lift/lower roundtrip for primitive types; the theorems on generated and crossing adapters assume that the adapter is right (see Known Model Gaps) |
 | Segments | `segments.rs` | 624 | `segments/segments.v` | 25 | Placeholder | Offset map injectivity only |
 | Orchestration | `lib.rs` | 773 | — | — | None | — |
 | Attestation | `attestation.rs` | 411 | `attestation/attestation.v` | 7 | Placeholder | — |
@@ -114,6 +114,8 @@ The proof covers the CS_Instr and CS_CrossModuleCall cases:
 - For components in one shared memory, the simulation theorem makes no statement. It requires that every memory keeps a number of its own (`injective_remaps`), and in one shared memory all of them get number 0. So it can apply only if a single memory goes into the shared one. The relation between the memories also compares their sizes only, not their contents. That components leave each other's data alone is tested, not proved.
 
 - The proof model uses flat import concatenation; the Rust implementation resolves imports with priority ordering. `merge_resolution.v` bridges these but the connection is not end-to-end through the full pipeline.
+
+- `generate_adapters_correct` and `crossing_adapter_preserves_semantics` take as assumptions what they state about the adapters (valid targets and bodies; equal results). They do not show that the adapters meld generates are right. Tests check that.
 
 - `rocq-of-rust` translates only the simplified extracts in `proofs/rust_verified/`, and no proof uses the result yet. The larger merger functions (`merge_functions`, `build_index_maps_for_module`) are not yet translated.
 
