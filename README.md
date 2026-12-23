@@ -31,6 +31,8 @@
 
 </div>
 
+> **Warning:** meld 0.77.0 and older can produce programs that compute wrong results without an error. There is no fixed version yet. Read [which programs are affected and what to do](https://github.com/pulseengine/meld/releases/tag/v0.77.0).
+
 &nbsp;
 
 Meld fuses. Loom weaves. Synth transpiles. Kiln fires. Sigil seals.
