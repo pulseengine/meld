@@ -2,6 +2,11 @@
 
 Implementation vs formal verification coverage for the Meld fusion pipeline.
 
+The proofs are about models written by hand in Rocq. No proof is about meld's
+Rust code, nor about its translation with rocq-of-rust: no proof file imports
+the translated modules yet. "Covered" below means that a model of the stage is
+proved. Tests and reading connect the model to the code.
+
 ## Numbers at a Glance
 
 Counts refreshed 2026-10-14 (v0.62.0).
@@ -30,13 +35,13 @@ smaller codebase.
 |-------|-------------|------------|-------------|-------------|--------|---------------|
 | Parser | `parser.rs` | 974 | `parser/parser.v` | 7 | Placeholder | — |
 | Resolver | `resolver.rs` | 546 | `resolver/resolver.v`, `resolve/resolve_spec.v` | 1,447 | Covered | Topo sort correctness, dependency resolution soundness, adapter site identification |
-| Merger | `merger.rs` | 2,189 | `merge/*.v` (6 files), `rust_verified/merger_core_proofs.v` | 4,364 | Covered | Index remap injectivity/completeness/boundedness, memory layout disjointness, type/func/table/mem/global/elem/data merge correctness, import resolution refinement |
+| Merger | `merger.rs` | 2,189 | `merge/*.v` (6 files), `rust_verified/merger_core_proofs.v` | 4,364 | Covered | Index remap injectivity/completeness/boundedness, memory layout disjointness (whole declared memories, one module after the other without gaps; not stacks, packing, `--share-stack`, `--domain` or data alignment, which only tests cover), type/func/table/mem/global/elem/data merge correctness, import resolution refinement |
 | Rewriter | `rewriter.rs` | 979 | `rewriter/rewriter.v` | 7 | Placeholder | — |
 | Adapters | `adapter/*.rs` | 1,638 | `adapter/adapter.v`, `adapter/adapter_spec.v` | 806 | Covered | Canonical ABI specification, string encoding, adapter type correctness, crossing adapter semantics preservation, lift/lower roundtrip |
 | Segments | `segments.rs` | 624 | `segments/segments.v` | 25 | Placeholder | Offset map injectivity only |
 | Orchestration | `lib.rs` | 773 | — | — | None | — |
 | Attestation | `attestation.rs` | 411 | `attestation/attestation.v` | 7 | Placeholder | — |
-| **Spec layer** | — | — | `spec/*.v` (6 files) | 4,392 | Covered | Wasm core types, component model, fusion types, instruction semantics, forward simulation (fully proved), trap simulation (forward direction) |
+| **Spec layer** | — | — | `spec/*.v` (6 files) | 4,392 | Covered | Wasm core types, component model, fusion types, instruction semantics, forward simulation, trap simulation (forward direction only; for the limits of both see Known Model Gaps) |
 
 Proof file paths are relative to `proofs/` (e.g. `merge/*.v` means `proofs/transformations/merge/*.v`).
 
@@ -65,7 +70,7 @@ the layout core is factored allocation-free.
 
 ### Merge transformation
 
-The merge proofs (`merge_remap.v`, `merge_correctness.v`, `merge_layout.v`, `merge_bridge.v`, `merge_defs.v`) establish that index remapping is complete, injective, and bounded for all six Wasm index spaces (functions, tables, memories, globals, element segments, data segments). Space counts are preserved through merging. Memory layout is sequential and disjoint across components. Import resolution is proved as a refinement of flat import concatenation, bridged in `merge_resolution.v`.
+The merge proofs (`merge_remap.v`, `merge_correctness.v`, `merge_layout.v`, `merge_bridge.v`, `merge_defs.v`) establish that index remapping is complete, injective, and bounded for all six Wasm index spaces (functions, tables, memories, globals, element segments, data segments). With one shared memory, every memory gets number 0, and injectivity holds for the other index spaces only. Space counts are preserved through merging. Memory layout is sequential and disjoint across components for whole declared memories placed one after another; the stack and packing aren't in it. Import resolution is proved as a refinement of flat import concatenation, bridged in `merge_resolution.v`.
 
 ### Resolver
 
@@ -82,11 +87,11 @@ argument: it is experimental output from `//tools/spec-sync`, contains 0 `Qed`
 
 ### Rust-verified (rocq-of-rust)
 
-Offset computation monotonicity and summation correctness are proved over Rust code translated to Rocq via `rocq-of-rust`. Memory layout disjointness follows from these properties. Coverage is limited to `compute_offsets` and `compute_memory_layout`.
+Offset computation monotonicity and summation correctness are proved over models written by hand in Rocq, which follow the simplified Rust extracts in `proofs/rust_verified/`. `rocq-of-rust` translates those extracts, but no proof uses the translation yet. Memory layout disjointness is proved for the model of `compute_memory_layout`, for whole declared memories placed one after another; the stack and packing aren't in it. That function is an extract in `proofs/rust_verified/`, not the code that meld-core uses to place memories.
 
 ## Proof Completion
 
-All theorems are fully proved (Qed) with zero Admitted proofs. Key resolutions:
+All proofs are closed (`Qed`), with zero `Admitted`. Key resolutions:
 
 ### `lift_lower_roundtrip_primitive` — `adapter_spec.v`
 
@@ -94,19 +99,23 @@ Resolved by replacing axiomatized `Parameter lower_value` and `Parameter lift_va
 
 ### `fusion_trap_simulation` — `fusion_spec.v`
 
-The unprovable backward direction of trap equivalence was dropped. The theorem was weakened to forward-only `trap_simulation` (composed traps → fused traps). The SharedMemory forward case was closed by strengthening `memory_corresponds` to include data-length equality.
+The unprovable backward direction of trap equivalence was dropped. The theorem was weakened to forward-only `trap_simulation` (composed traps → fused traps). The SharedMemory forward case was closed by strengthening `memory_corresponds` to include data-length equality. In the model, one trap rule applies to every fused state, so the trap result is true for any fused program and carries no information.
 
 ### `fusion_forward_simulation` — `fusion_spec.v`
 
-Fully proved for both CS_Instr and CS_CrossModuleCall cases:
+The proof covers the CS_Instr and CS_CrossModuleCall cases:
 - **CS_CrossModuleCall**: Constrained `ms_src'` to `set_stack ms_src new_src_stack` (preserving all index spaces) and added `ms_locals ms_tgt = ms_locals ms_src` hypothesis. Full 3-way case split proof for state correspondence.
 - **CS_Instr surjectivity** (`sc_memory_surj`, `sc_table_surj`): Proved via `eval_instr_mems_length`/`eval_instr_tables_length` (list length preservation), old surjectivity recovery, and case split on source = active module using remap injectivity and frame conditions.
 
 ## Known Model Gaps
 
+- Loads and stores are modelled without addresses and without values: the model checks that an instruction uses the right memory, not the right bytes.
+
+- For components in one shared memory, the simulation theorem makes no statement. It requires that every memory keeps a number of its own (`injective_remaps`), and in one shared memory all of them get number 0. So it can apply only if a single memory goes into the shared one. The relation between the memories also compares their sizes only, not their contents. That components leave each other's data alone is tested, not proved.
+
 - The proof model uses flat import concatenation; the Rust implementation resolves imports with priority ordering. `merge_resolution.v` bridges these but the connection is not end-to-end through the full pipeline.
 
-- `rocq-of-rust` translation covers `compute_offsets` and `compute_memory_layout` only. The larger merger functions (`merge_functions`, `build_index_maps_for_module`) are not yet translated.
+- `rocq-of-rust` translates only the simplified extracts in `proofs/rust_verified/`, and no proof uses the result yet. The larger merger functions (`merge_functions`, `build_index_maps_for_module`) are not yet translated.
 
 - Instruction rewriting (`rewriter.rs`, 979 lines) has specification-level support in `fusion_types.v` (21 rewrite rules defined) and bridge lemmas in `merge_bridge.v`, but no direct implementation proof.
 
