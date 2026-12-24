@@ -2,6 +2,8 @@
 
 Welcome! We're glad you're interested in contributing to Meld.
 
+Using AI tools is fine; the same rules apply to every change, see our [AI policy](https://pulseengine.eu/ai-policy/).
+
 ## Development Setup
 
 ### Prerequisites
