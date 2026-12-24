@@ -250,6 +250,10 @@ commodity** (spending verified-engineering on the canonical adapter treadmill
 while giving away the symmetric/PIC lane we pioneered); and combinatorial
 verification / fork-drift blow-up across the 2×3 strategy matrix.
 
+> **Note (2026-12-23):** "Verified core" and "Rocq-proven part" above say too much. The proofs are about
+> models written by hand, not about the Rust code, and they leave out addresses,
+> values and components in one shared memory. See `proofs/STATUS.md`.
+
 ## References
 
 - BA RFC #46 (bytecodealliance/rfcs#46); `safety/stpa/rfc46-comparative-analysis.md`.

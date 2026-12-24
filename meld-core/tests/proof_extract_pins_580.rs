@@ -1,8 +1,8 @@
 //! #580: the Rocq extracts must not drift silently from the code they model.
 //!
 //! `proofs/rust_verified/*.rs` are hand-written, simplified extracts of
-//! meld-core functions. rocq-of-rust translates them and the Rocq proofs are
-//! about the translation. `proofs.yml` (the `Rocq proofs` check) runs only on
+//! meld-core functions. The Rocq proofs are about models written by hand
+//! that follow them; no proof uses rocq-of-rust's translation yet. `proofs.yml` (the `Rocq proofs` check) runs only on
 //! `proofs/**`, so a change to the meld-core function an extract models never
 //! re-checks the proofs. Nothing compares the two.
 //!

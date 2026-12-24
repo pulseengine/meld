@@ -15,9 +15,10 @@
 //! `function_index_map` values (and the other index maps) are absolute
 //! wasm indices (`import_count + array_position`), not 0-based offsets.
 //!
-//! `proofs/transformations/merge/merge_resolution.v` bridges the gap by
-//! showing that import resolution is a refinement of flat concatenation
-//! that preserves the remap properties proved in `merge_defs.v`.
+//! `proofs/transformations/merge/merge_resolution.v` bridges the gap
+//! between two models: in Rocq, import resolution is a refinement of flat
+//! concatenation that preserves the remap properties. No proof is about this
+//! code itself; tests check it.
 
 // Allow nested ifs for Bazel compatibility (rules_rust doesn't support if-let chains yet)
 #![allow(clippy::collapsible_if)]

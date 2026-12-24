@@ -6,7 +6,7 @@ addressing dynamic-V&V gap [#104](https://github.com/pulseengine/meld/issues/104
 meld parses untrusted WebAssembly component binaries and feeds them through
 parser → resolver → merger → adapter generator. Any panic or unbounded
 allocation along that pipeline is a crash bug or DoS vector. The Rocq proofs
-under `proofs/` cover semantic correctness on **well-formed** inputs; these
+under `proofs/` are about hand-written models of some stages; these
 fuzz targets cover robustness on **malformed and adversarial** inputs.
 
 ## Targets

@@ -4,8 +4,8 @@
 //! binaries cleanly: it must return `Err`, never panic, never spin in an
 //! infinite loop, and never allocate unboundedly.  They complement the
 //! proptest suite in `proptest_fusion.rs` (which exercises *random* bytes)
-//! and the Rocq spec proofs (which prove semantic preservation on the
-//! mathematical model).
+//! and the Rocq proofs (which are about hand-written models of other stages;
+//! see `proofs/STATUS.md`).
 //!
 //! Kani is bounded model checking: each harness symbolically explores all
 //! byte buffers up to a small fixed length, proving the absence of panics

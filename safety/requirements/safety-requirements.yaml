@@ -2080,7 +2080,7 @@ artifacts:
       pre-resolve normalization (`core_instance_topology::
       expand_multiply_instantiated_modules`) that deep-clones a module per
       extra instantiation and rewrites the instantiation to the clone — reusing
-      the merger's index-remapping machinery already proven correct for N
+      the merger's index-remapping machinery, which already handles N
       distinct modules. When active, this SUPERSEDES the SR-31 reject for the
       supported cases; SR-31's fail-fast remains for any residual meld cannot
       duplicate soundly. SCOPE (#364): support is gated to explicit
@@ -2497,8 +2497,10 @@ artifacts:
       rows require a rustc-lowered fixture with DWARF (tracked as a follow-up,
       since hand-written WAT yields zero recoverable decisions, and the fused
       real wit-bindgen output retains wasi imports the core runner cannot stub —
-      witness#180).
-    status: verified
+      witness#180). Set back from verified on 2026-12-24: the MC/DC evidence is
+      withdrawn (witness#358). The gate shows that the fused output can be
+      instrumented and run and keeps its source lines.
+    status: implemented
     tags: [ci-gate, wasm-verification, witness, mcdc, do-178c]
     release: v0.45.0
     links:

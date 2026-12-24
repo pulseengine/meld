@@ -99,7 +99,7 @@ P2 Component (re-wrapped for runtime consumption)
 | Runtime code embedded | Yes (Rust-compiled CM runtime) | No |
 | Host bindings | In scope (`host-wit-bindgen`) | Out of scope (syn/kiln) |
 | Attestation/provenance | Not mentioned | Yes (wsc-attestation) |
-| Formal verification | Not mentioned | Yes (Rocq proofs, 286 Qed) |
+| Formal verification | Not mentioned | In part (Rocq proofs about models; see `proofs/STATUS.md`) |
 | Reproducibility | Not mentioned | Yes (deterministic output) |
 | Multiply-instantiated | Open question | Not yet handled |
 
@@ -233,7 +233,7 @@ buffers are shared across concurrent tasks without synchronization.
 
 **Recommendation for Meld:** Start with "reject" (fail-fast, SC-8/SC-9),
 add "duplicate" when needed with the existing merger infrastructure (index
-remapping is already proven correct for N components; N instances of the same
+remapping already handles N components; N instances of the same
 module is a special case).
 
 ### Q2: Type checking responsibility — host-wit-bindgen vs lower-component
@@ -336,7 +336,7 @@ New controlled processes:
 |-----|-------------|--------------|
 | RG-1 | **Attestation/provenance** — no mention of tracking transformation lineage | wsc-attestation, SR-27 through SR-30 |
 | RG-2 | **Build reproducibility** — no mention of deterministic output | L-4, H-7, SR-19 |
-| RG-3 | **Formal verification** — no mention of proving correctness | 286 Qed proofs, Rocq pipeline |
+| RG-3 | **Formal verification** — no mention of proving correctness | Rocq proofs about models of parts of the pipeline |
 | RG-4 | **Certification evidence** — no mention of safety-critical use | L-5, full STPA, traceability matrix |
 | RG-5 | **Cycle-tolerant topology** — composed-runner components create cycles | Implemented (cycle-tolerant sort) |
 | RG-6 | **CopyLayout static analysis** — element sizing computed at fusion time | CopyLayout enum, recursive fixup |
@@ -441,8 +441,8 @@ the upstream tooling is available to build and test against.
 
 The PulseEngine toolchain is actively preparing for P3 across multiple tools:
 gale and kiln are being designed for threads, async, and the P3 execution model.
-Meld's P2 foundation is formally verified and solid — when the P3 ecosystem
-tools land, P3 additions build on proven infrastructure rather than refactoring
+Meld's P2 foundation is tested, with proofs about models of parts of it — when the P3 ecosystem
+tools land, P3 additions build on existing infrastructure rather than refactoring
 an everything-at-once implementation that was coupled to in-progress specs.
 
 When Meld adds P3 support, the async hazards (RH-1, RH-2, RH-6) become relevant

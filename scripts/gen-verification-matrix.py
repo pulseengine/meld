@@ -101,7 +101,6 @@ def main():
     for sr, title, status, tests_md, proofs_md in rows:
         title = title.replace("|", "\\|")
         lines.append(f"| {sr} | {title} | {status} | {tests_md} | {proofs_md} |")
-    lines.append("")
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text("\n".join(lines) + "\n")

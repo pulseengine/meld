@@ -36,9 +36,10 @@ These are exposed via Bazel filegroups under `//tests/spec:*`.
 ## Proof organization
 
 - Proofs live under `proofs/` and mirror `meld-core/src`.
-- Each proof directory targets semantic preservation or safety invariants for
-  its matching module.
-- Rust-to-Rocq translation proofs live under `proofs/rust_verified`.
+- Each proof directory is meant for a model of its matching module; the parser,
+  rewriter, segments and attestation directories are placeholders.
+- Simplified Rust extracts, and proofs about hand-written models of them, live
+  under `proofs/rust_verified`.
 
 ## Tooling decisions
 

@@ -1214,7 +1214,7 @@ impl Fuser {
         // RFC-46 Q1 (ADR-7 path-H inc 3): normalize multiply-instantiated core
         // modules into distinct module identities *before* resolve/merge, so each
         // instantiation is allocated independent functions/memory/tables/globals
-        // via the merger's per-module machinery (already proven correct for N
+        // via the merger's per-module machinery (which already handles N
         // distinct modules) — no shared mutable state (H-1), no (component,
         // module)-keyed map overwrites. After this pass no module is instantiated
         // more than once, so the `DuplicateModuleInstantiation` reject becomes an
