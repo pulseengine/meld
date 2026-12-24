@@ -36,8 +36,9 @@
 # does not interpret WebAssembly types. Gale's STPA is about kernel
 # correctness (P1-P10 semaphore properties), not ABI consistency.
 
-consistency-hazards:
+artifacts:
   - id: XH-1
+    type: hazard
     title: Canonical ABI element size disagreement (Meld ↔ Kiln)
     description: >
       Meld's parser.rs:canonical_abi_element_size() and Kiln's
@@ -45,105 +46,139 @@ consistency-hazards:
       the same component type. When Kiln runs a meld-fused P2 component,
       the adapter's allocated buffer size (computed by Meld) disagrees
       with the lift/lower's expected buffer size (computed by Kiln).
-    tools: [meld, kiln]
-    affected-types:
-      - "list<tuple<...>> where alignment padding is non-trivial"
-      - "record with mixed-size fields"
-      - "variant with differently-sized payloads"
-    verification:
-      - method: test
-        description: >
-          Shared wit-bindgen composed-runner fixtures: fuse with Meld,
-          run with Kiln. If roundtrip data is correct, element sizes agree.
-      - method: proof
-        description: >
-          Both tools should derive element size from the same spec
-          formalization (Component Model canonical ABI spec, commit deb0b0a).
+    links:
+      - type: leads-to-loss
+        target: L-1
+      - type: leads-to-loss
+        target: L-2
+    fields:
+      tools: [meld, kiln]
+      affected-types:
+        - "list<tuple<...>> where alignment padding is non-trivial"
+        - "record with mixed-size fields"
+        - "variant with differently-sized payloads"
+      verification:
+        - method: test
+          description: >
+            Shared wit-bindgen composed-runner fixtures: fuse with Meld,
+            run with Kiln. If roundtrip data is correct, element sizes agree.
+        - method: proof
+          description: >
+            Both tools should derive element size from the same spec
+            formalization (Component Model canonical ABI spec, commit deb0b0a).
 
   - id: XH-2
+    type: hazard
     title: Canonical ABI element size disagreement (Meld ↔ Synth)
     description: >
       Meld's canonical_abi_element_size() and the canonical-ABI layout that
       Synth's compile path applies disagree on element sizes. When Synth
       AOT-compiles a meld-fused module, the compiled import dispatch passes
       arguments with wrong offsets.
-    tools: [meld, synth]
-    # Corrected 2026-09-17 (#417, pulseengine/synth#1277). This hazard used to
-    # name Synth's `synth-abi` crate as Synth's side of the agreement. That crate
-    # is not in the Synth compiler's build: meld reproduced independently that it
-    # is absent from `synth-cli`'s normal-dependency closure (checked with
-    # `cargo metadata` at synth 17c5345e, a traversal shown to find synth-backend),
-    # that no crate depends on it, and that it is `publish = false`. synth found
-    # 0 of its symbols in the compiler binary. So agreement between meld and
-    # `synth-abi` says nothing about the objects Synth emits.
-    #
-    # The hazard is unchanged: a size disagreement at this boundary would still
-    # corrupt data. What is gone is the named control on Synth's side. No
-    # replacement is named here. The boundary Synth actually emits
-    # (`__meld_dispatch_import`, in synth-backend) has not been measured by meld,
-    # and re-attributing the control to unmeasured code would repeat the defect
-    # this corrects.
-    synth-side-status: unimplemented — no measured Synth-side layout control
-    verification:
-      - method: test
-        description: >
-          Shared fixtures: fuse with Meld, compile with Synth, run on
-          Renode emulator. Roundtrip correctness validates consistency.
-      - method: proof
-        description: >
-          Synth's Rocq proofs should reference the same spec definitions
-          as Meld's proofs in proofs/spec/.
+    links:
+      - type: leads-to-loss
+        target: L-1
+      - type: leads-to-loss
+        target: L-2
+    fields:
+      tools: [meld, synth]
+      # Corrected 2026-09-17 (#417, pulseengine/synth#1277). This hazard used to
+      # name Synth's `synth-abi` crate as Synth's side of the agreement. That crate
+      # is not in the Synth compiler's build: meld reproduced independently that it
+      # is absent from `synth-cli`'s normal-dependency closure (checked with
+      # `cargo metadata` at synth 17c5345e, a traversal shown to find synth-backend),
+      # that no crate depends on it, and that it is `publish = false`. synth found
+      # 0 of its symbols in the compiler binary. So agreement between meld and
+      # `synth-abi` says nothing about the objects Synth emits.
+      #
+      # The hazard is unchanged: a size disagreement at this boundary would still
+      # corrupt data. What is gone is the named control on Synth's side. No
+      # replacement is named here. The boundary Synth actually emits
+      # (`__meld_dispatch_import`, in synth-backend) has not been measured by meld,
+      # and re-attributing the control to unmeasured code would repeat the defect
+      # this corrects.
+      synth-side-status: unimplemented — no measured Synth-side layout control
+      verification:
+        - method: test
+          description: >
+            Shared fixtures: fuse with Meld, compile with Synth, run on
+            Renode emulator. Roundtrip correctness validates consistency.
+        - method: proof
+          description: >
+            Synth's Rocq proofs should reference the same spec definitions
+            as Meld's proofs in proofs/spec/.
 
   - id: XH-3
+    type: hazard
     title: Canonical ABI element size disagreement (Synth ↔ Kiln)
     description: >
       Synth's synth-abi and Kiln's kiln-component compute different
       element sizes. When Synth-compiled code calls a Kiln-hosted
       function (via __meld_dispatch_import), argument layout disagrees.
-    tools: [synth, kiln]
-    # FLAGGED 2026-09-17 (#417), definition deliberately left unchanged. The
-    # Synth side names `synth-abi`, which is not in the Synth compiler's build
-    # (see XH-2). Neither endpoint of this hazard is meld, so meld is only the
-    # host of this record. Re-stating the hazard is for synth and kiln to decide,
-    # not something meld should rewrite on their behalf.
-    synth-side-status: needs synth + kiln — attributed crate is not in Synth's compile path
-    verification:
-      - method: test
-        description: >
-          End-to-end: compile with Synth, run on Kiln/Gale. Validate
-          cross-boundary calls pass correct data.
+    links:
+      - type: leads-to-loss
+        target: L-1
+      - type: leads-to-loss
+        target: L-2
+    fields:
+      tools: [synth, kiln]
+      # FLAGGED 2026-09-17 (#417), definition deliberately left unchanged. The
+      # Synth side names `synth-abi`, which is not in the Synth compiler's build
+      # (see XH-2). Neither endpoint of this hazard is meld, so meld is only the
+      # host of this record. Re-stating the hazard is for synth and kiln to decide,
+      # not something meld should rewrite on their behalf.
+      synth-side-status: needs synth + kiln — attributed crate is not in Synth's compile path
+      verification:
+        - method: test
+          description: >
+            End-to-end: compile with Synth, run on Kiln/Gale. Validate
+            cross-boundary calls pass correct data.
 
   - id: XH-4
+    type: hazard
     title: String encoding disagreement across tools
     description: >
       Meld, Kiln, and Synth each implement string transcoding (UTF-8,
       UTF-16, Latin-1). If encoding boundaries are handled differently
       (e.g., surrogate pair handling, BOM treatment, NUL termination),
       strings are corrupted at tool boundaries.
-    tools: [meld, kiln, synth]
-    verification:
-      - method: test
-        description: >
-          wit-bindgen strings fixture covers multi-byte UTF-8, Latin-1,
-          and boundary characters. Must pass through all three tool paths.
+    links:
+      - type: leads-to-loss
+        target: L-1
+      - type: leads-to-loss
+        target: L-2
+    fields:
+      tools: [meld, kiln, synth]
+      verification:
+        - method: test
+          description: >
+            wit-bindgen strings fixture covers multi-byte UTF-8, Latin-1,
+            and boundary characters. Must pass through all three tool paths.
 
   - id: XH-5
+    type: hazard
     title: Record field alignment disagreement across tools
     description: >
       The canonical ABI specifies that record fields are laid out with
       alignment(field) = canonical_abi_align(field_type) and padding
       between fields. If any tool computes align_up differently, field
       offsets diverge.
-    tools: [meld, kiln, synth]
-    verification:
-      - method: test
-        description: >
-          wit-bindgen records fixture with mixed-alignment fields
-          (u8, u32, u64, f32, f64) must roundtrip correctly.
-      - method: proof
-        description: >
-          Shared Rocq spec for align_up and canonical_abi_align.
-          All three tools should derive from this spec.
+    links:
+      - type: leads-to-loss
+        target: L-1
+      - type: leads-to-loss
+        target: L-2
+    fields:
+      tools: [meld, kiln, synth]
+      verification:
+        - method: test
+          description: >
+            wit-bindgen records fixture with mixed-alignment fields
+            (u8, u32, u64, f32, f64) must roundtrip correctly.
+        - method: proof
+          description: >
+            Shared Rocq spec for align_up and canonical_abi_align.
+            All three tools should derive from this spec.
 
 mitigation-strategy:
   description: >
