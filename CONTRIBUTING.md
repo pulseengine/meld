@@ -4,6 +4,8 @@ Welcome! We're glad you're interested in contributing to Meld.
 
 Using AI tools is fine; the same rules apply to every change, see our [AI policy](https://pulseengine.eu/ai-policy/).
 
+Security problems: please report them privately, see our [security policy](https://github.com/pulseengine/.github/blob/main/SECURITY.md).
+
 ## Development Setup
 
 ### Prerequisites
@@ -108,6 +110,7 @@ bazel build //proofs/spec:fusion_spec
 - Add documentation comments for public APIs
 - Keep functions focused and small
 - Write tests for new functionality
+- Every fix comes with a test that is red without it
 
 ## Documentation
 
