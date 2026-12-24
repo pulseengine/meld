@@ -2497,8 +2497,10 @@ artifacts:
       rows require a rustc-lowered fixture with DWARF (tracked as a follow-up,
       since hand-written WAT yields zero recoverable decisions, and the fused
       real wit-bindgen output retains wasi imports the core runner cannot stub —
-      witness#180).
-    status: verified
+      witness#180). Set back from verified on 2026-12-24: the MC/DC evidence is
+      withdrawn (witness#358). The gate shows that the fused output can be
+      instrumented and run and keeps its source lines.
+    status: implemented
     tags: [ci-gate, wasm-verification, witness, mcdc, do-178c]
     release: v0.45.0
     links:

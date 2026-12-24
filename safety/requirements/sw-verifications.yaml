@@ -757,10 +757,15 @@ artifacts:
       edges of the seam decision) with zero unresolved MC/DC gap rows, plus a
       branch-count>=1 and report-format guard; negative controls (simulated 1 gap,
       1/2 coverage) trip red. Documented limitation: single-condition seam →
-      MC/DC == branch coverage; the rich multi-condition leg is delivered via the
-      rustc-built tests/gate/leap_mcdc fixture — witness recovers a real
-      2-condition FullMcdc decision on the fused output (negative control:
-      --dwarf strip -> 0/0 decisions -> gate red).
+      MC/DC == branch coverage. The second leg fuses the rustc-built
+      tests/gate/leap_mcdc fixture; witness reports its decision as FullMcdc
+      (negative control: --dwarf strip -> 0/0 decisions -> gate red).
+      That report is withdrawn as evidence for MC/DC (witness#358). Instead, the
+      decision with its 3 conditions in the source was checked by hand on
+      2026-12-23 against the fused module run in wasmtime: 2001 -> 0, 2004 -> 1,
+      2100 -> 0, 2000 -> 1, 1900 -> 0. The pairs 2001/2004, 2004/2100 and
+      2100/2000 each change one condition and the result, so the five years do
+      show all 3 conditions. The gate itself does not compare these results.
     status: implemented
     fields:
       method: automated-test

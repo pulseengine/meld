@@ -1693,6 +1693,7 @@ verification evidence.
   recovers a genuine **2-condition MC/DC decision on the fused output** (masking +
   unique-cause), not just branch coverage. A `--dwarf strip` negative control
   (0/0 decisions) drives it red — the gate bites on decision *recovery*.
+  *Correction, 2026-12-24:* withdrawn as MC/DC evidence (witness#358).
 - **Direct tests for SR-8 / SR-14 / SR-18** — mutation-verified structural tests
   for the function base-offset calculation, adapter memory-index direction, and
   adapter instruction ordering (upgrading SR-18 from inspection to mechanically
@@ -1736,6 +1737,7 @@ MCU embedder seam. No production behavior change — this release adds evidence.
   fused import-free seam fixture and gates on 100% branch coverage with zero
   unresolved MC/DC gap rows. Day-one this is a pipeline + no-regression gate;
   rich multi-condition MC/DC needs a rustc-built fixture (follow-up).
+  *Correction, 2026-12-24:* withdrawn as MC/DC evidence (witness#358).
 - **Embedder-arena seam differential oracle (SR-63, #301)** — proves the
   `env::__cabi_arena_realloc` grow-free MCU seam survives fusion: the import is
   retained (deduped to one), and fused execution matches unfused on return
