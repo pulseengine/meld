@@ -1,0 +1,9 @@
+run:
+  id: m7-recorded-flight-2026-12-24
+  timestamp: "2026-12-24T17:23:56Z"
+  environment: computer
+  commit: 0099c10c989b6da2631fd990d22f0ecc026d2bde
+results:
+  - artifact: SYSV-12
+    status: pass
+    message: "17,000 steps, 0 differ, in each of 4 files; 119,563 answers of the OS sample, 0 differ. 0 differ means that joining changed nothing. It doesn't mean that the OS sample's answers are right. The OS sample is an older version, not the one that will be released or fly."

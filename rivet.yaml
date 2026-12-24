@@ -21,6 +21,8 @@ sources:
 docs:
   - docs
 
+results: results
+
 commits:
   format: trailers
   trailers:
