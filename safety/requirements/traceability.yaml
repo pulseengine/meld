@@ -21,8 +21,8 @@ loss-coverage:
     hazards: [H-1, H-2, H-3, H-4, H-5, H-8, H-9, H-10]
     requirements: [SR-1, SR-2, SR-3, SR-4, SR-5, SR-7, SR-8, SR-9, SR-10, SR-11, SR-12, SR-20, SR-21, SR-22, SR-23, SR-24, SR-25, SR-26, SR-31]
   L-2:
-    hazards: [H-2, H-3, H-4]
-    requirements: [SR-6, SR-9, SR-13, SR-14, SR-15, SR-16, SR-31]
+    hazards: [H-2, H-3, H-4, H-9]
+    requirements: [SR-6, SR-9, SR-13, SR-14, SR-15, SR-16, SR-22, SR-24, SR-31]
   L-3:
     hazards: [H-6]
     requirements: [SR-27, SR-28, SR-29, SR-30]
