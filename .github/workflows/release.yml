@@ -34,8 +34,46 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # ── Decide what this run is ─────────────────────────────────────────────
+  # A run started by hand can name any branch. Only an existing tag of the form
+  # v1.2.3 is a release; every other name is built and tested, nothing is signed
+  # or uploaded.
+  source:
+    name: Tag or trial build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      release: ${{ steps.kind.outputs.release }}
+      ref: ${{ steps.kind.outputs.ref }}
+      # The version tag, or `trial`: it becomes part of the file names.
+      name: ${{ steps.kind.outputs.name }}
+    steps:
+      - name: Look for the tag
+        id: kind
+        env:
+          REF: ${{ inputs.tag || github.ref }}
+        run: |
+          set -euo pipefail
+          [[ "$REF" =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "::error::unexpected characters in the name"; exit 1; }
+          NAME="${REF#refs/tags/}"
+          if [[ ! "$NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::notice::'$NAME' is not a version tag: build and test only"
+            printf 'release=false\nname=trial\nref=%s\n' "$REF" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          TAGS=$(git ls-remote --tags --refs "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY")
+          if ! awk -v want="refs/tags/$NAME" '$2 == want {found=1} END {exit !found}' <<< "$TAGS"; then
+            echo "::error::there is no tag '$NAME'"
+            exit 1
+          fi
+          # The full name: for a bare one checkout prefers a branch.
+          printf 'release=true\nname=%s\nref=refs/tags/%s\n' "$NAME" "$NAME" >> "$GITHUB_OUTPUT"
+
   build-binaries:
     name: Build ${{ matrix.target }}
+    needs: source
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || !contains(matrix.runner, 'self-hosted')) && matrix.runner || 'ubuntu-24.04' }}
     strategy:
       matrix:
@@ -71,7 +109,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ needs.source.outputs.ref }}
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, toolchain pinned
@@ -81,7 +119,9 @@ jobs:
 
       - name: Install cross
         if: matrix.use_cross
-        run: cargo install cross --git https://github.com/cross-rs/cross
+        run: >-
+          cargo install cross --locked --git https://github.com/cross-rs/cross
+          --rev 17db83221de3a263e30ffadd82f8f87ba80fd25b
 
       - name: Build meld
         env:
@@ -90,7 +130,10 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$USE_CROSS" = "true" ]; then
-            cross build --release --target "$TARGET"
+            # Without an entry in Cross.toml cross takes the image tagged `main`.
+            grep -Eq "^image = \"ghcr.io/cross-rs/${TARGET}@sha256:[0-9a-f]{64}\"$" Cross.toml \
+              || { echo "::error::${TARGET}: no container image pinned in Cross.toml"; exit 1; }
+            cross build --locked --release --target "$TARGET"
           else
             cargo build --locked --release --target "$TARGET"
           fi
@@ -191,11 +234,11 @@ jobs:
       - name: Package archive
         id: package
         env:
-          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_TAG: ${{ needs.source.outputs.name }}
           TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          VERSION="${INPUT_TAG:-${GITHUB_REF#refs/tags/}}"
+          VERSION="${INPUT_TAG:?}"
           NAME="meld-${VERSION}-${TARGET}"
           mkdir -p "dist/${NAME}"
           cp "target/${TARGET}/release/meld" "dist/${NAME}/meld"
@@ -221,11 +264,12 @@ jobs:
   # its output byte-identical to native meld's on every PR.
   build-wasm:
     name: Build wasm32-wasip2 component
+    needs: source
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ needs.source.outputs.ref }}
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, toolchain pinned
@@ -259,14 +303,17 @@ jobs:
       - name: Smoke-test and package meld.wasm
         id: package
         env:
-          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_TAG: ${{ needs.source.outputs.name }}
         run: |
           set -euo pipefail
-          VERSION="${INPUT_TAG:-${GITHUB_REF#refs/tags/}}"
+          VERSION="${INPUT_TAG:?}"
           WASM=target/wasm32-wasip2/release/meld.wasm
           out=$(wasmtime run -S cli-exit-with-code=y "$WASM" --version)
           echo "$out"
-          [ "$out" = "meld ${VERSION#v}" ] || { echo "::error::meld.wasm --version printed '$out', expected 'meld ${VERSION#v}'"; exit 1; }
+          WANT="${VERSION#v}"
+          # A trial build has no tag to compare with.
+          [ "$VERSION" != trial ] || WANT=$(awk -F'"' '/^version = /{print $2; exit}' Cargo.toml)
+          [ "$out" = "meld $WANT" ] || { echo "::error::meld.wasm --version printed '$out', expected 'meld $WANT'"; exit 1; }
           mkdir -p dist
           cp "$WASM" "dist/meld-${VERSION}-wasm32-wasip2.wasm"
           echo "asset=dist/meld-${VERSION}-wasm32-wasip2.wasm" >> "$GITHUB_OUTPUT"
@@ -281,7 +328,8 @@ jobs:
   # ── Create the GitHub Release: SBOM, checksums, provenance, signing ────
   create-release:
     name: Create GitHub Release
-    needs: [build-binaries, build-wasm]
+    needs: [source, build-binaries, build-wasm]
+    if: needs.source.outputs.release == 'true'
     runs-on: ubuntu-24.04
     permissions:
       # Keyless signing + provenance need an OIDC token; release-asset
@@ -294,7 +342,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ needs.source.outputs.ref }}
 
       - name: Download all build artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -324,10 +372,10 @@ jobs:
 
       - name: Generate toolchain SBOM (CycloneDX)
         env:
-          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_TAG: ${{ needs.source.outputs.name }}
         run: |
           set -euo pipefail
-          VERSION="${INPUT_TAG:-${GITHUB_REF#refs/tags/}}"
+          VERSION="${INPUT_TAG:?}"
           BARE="${VERSION#v}"
           # cargo-cyclonedx doesn't proxy cargo's `-p` package-selection
           # flag (synth caught this on its first v0.6.0 release attempt).
@@ -353,10 +401,10 @@ jobs:
       # inventory must name this release, so a version mismatch fails here.
       - name: Generate docs-inventory.json
         env:
-          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_TAG: ${{ needs.source.outputs.name }}
         run: |
           set -euo pipefail
-          VERSION="${INPUT_TAG:-${GITHUB_REF#refs/tags/}}"
+          VERSION="${INPUT_TAG:?}"
           BARE="${VERSION#v}"
           cargo run --locked -q -p meld-cli --example docs_inventory > release-assets/docs-inventory.json
           got=$(jq -r .version release-assets/docs-inventory.json)
@@ -385,10 +433,10 @@ jobs:
 
       - name: Generate CycloneDX VEX
         env:
-          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_TAG: ${{ needs.source.outputs.name }}
         run: |
           set -euo pipefail
-          VERSION="${INPUT_TAG:-${GITHUB_REF#refs/tags/}}"
+          VERSION="${INPUT_TAG:?}"
           BARE="${VERSION#v}"
           python3 tools/gen_vex.py \
             --sbom "release-assets/meld-${BARE}.cdx.json" \
@@ -463,10 +511,10 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Untrusted-input safety: the tag name flows in via env: and is
           # dereferenced through $VERSION, never expanded into the shell.
-          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_TAG: ${{ needs.source.outputs.name }}
         run: |
           set -euo pipefail
-          VERSION="${INPUT_TAG:-${GITHUB_REF#refs/tags/}}"
+          VERSION="${INPUT_TAG:?}"
           # Find the release by listing every release, drafts included.
           # `gh release view <tag>` resolves by tag, and that lookup missed
           # the maintainer's draft for v0.70.0 and v0.72.0, so the old step
