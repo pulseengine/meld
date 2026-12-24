@@ -1,0 +1,11 @@
+# Container images for `cross` (release.yml), pinned by digest. A target that is
+# built with cross needs an entry here; the release build checks that.
+
+[target.aarch64-unknown-linux-gnu]
+image = "ghcr.io/cross-rs/aarch64-unknown-linux-gnu@sha256:d0462a6ff71c2a5a37c3daad9acd3b659d2aa1fa7a33cff0c8eb96fe91f7c423"
+
+[target.x86_64-unknown-linux-musl]
+image = "ghcr.io/cross-rs/x86_64-unknown-linux-musl@sha256:3e281e02fc0f00f8e82f1d3451092299382acf482a4b242e677d96a781aefddb"
+
+[target.aarch64-unknown-linux-musl]
+image = "ghcr.io/cross-rs/aarch64-unknown-linux-musl@sha256:fc381e513e8dfdf737bb51499c2c9ffcd02e327ceb37347e4bc36dc080e5a9db"
