@@ -183,6 +183,4 @@ artifacts:
       method: automated-test
     links:
       - type: verifies
-        target: SYS-6
-      - type: verifies
         target: SR-219
