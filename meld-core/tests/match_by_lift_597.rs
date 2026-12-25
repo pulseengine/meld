@@ -224,3 +224,92 @@ fn an_async_method_becomes_an_edge_whatever_the_core_names_are() {
     let err = fuse(wat, MemoryStrategy::MultiMemory, HandleTable::PerInstance).unwrap_err();
     assert!(err.contains("#666"), "{err}");
 }
+
+/// Two functions lift the same core export, which gives 258, one as `u32` and
+/// one as `u8`. The Canonical ABI makes 2 of the `u8`, so each call has to
+/// use the type of its own lift.
+// rivet: verifies SWV-185
+#[test]
+fn two_lifts_of_one_core_export_keep_their_types() {
+    // Either order, so that taking the first or the last lift fails.
+    for (first, second, expected) in [("u32", "u8", 258_002), ("u8", "u32", 2_258)] {
+        let wat = format!(
+            r#"(component
+  (component $S
+    (core module $m
+      (memory (export "memory") 1)
+      (func (export "p") (result i32) (i32.const 258)))
+    (core instance $i (instantiate $m))
+    (func (export "first") (result {first}) (canon lift (core func $i "p")))
+    (func (export "second") (result {second}) (canon lift (core func $i "p"))))
+  (component $C
+    (import "t:t/api" (instance $s
+      (export "first" (func (result {first}))) (export "second" (func (result {second})))))
+    (core func $a (canon lower (func $s "first")))
+    (core func $b (canon lower (func $s "second")))
+    (core module $m
+      (import "e" "x" (func $a (result i32)))
+      (import "e" "y" (func $b (result i32)))
+      (memory (export "memory") 1)
+      (func (export "run") (result i32)
+        (i32.add (i32.mul (call $a) (i32.const 1000)) (call $b))))
+    (core instance $i (instantiate $m
+      (with "e" (instance (export "x" (func $a)) (export "y" (func $b))))))
+    (func (export "run") (result u32) (canon lift (core func $i "run"))))
+  (instance $s (instantiate $S))
+  (instance $c (instantiate $C (with "t:t/api" (instance $s))))
+  (export "run" (func $c "run")))"#
+        );
+        assert_eq!(run_unfused(&wat), expected);
+        assert_fuses_to_the_same_answer(&format!("{first} then {second}"), &wat);
+    }
+}
+
+/// A traced call whose parameter type comes from an outer alias, which meld
+/// does not resolve, is refused. The control defines the same type inside the
+/// callee and fuses.
+// rivet: verifies SWV-185
+#[test]
+fn a_traced_call_with_an_unresolved_type_is_refused() {
+    let wat = |callee_type: &str| {
+        format!(
+            r#"(component
+  (type $outer (tuple u8 u32))
+  (component $S
+    {callee_type}
+    (core module $m
+      (memory (export "memory") 1)
+      (func (export "p") (param i32 i32) (result i32) (i32.add (local.get 0) (local.get 1))))
+    (core instance $i (instantiate $m))
+    (func (export "add") (param "t" $t) (result u32) (canon lift (core func $i "p"))))
+  (component $C
+    (type $t (tuple u8 u32))
+    (import "t:t/api" (instance $s
+      (alias outer $C $t (type $t))
+      (export "add" (func (param "t" $t) (result u32)))))
+    (core func $a (canon lower (func $s "add")))
+    (core module $m
+      (import "e" "x" (func $a (param i32 i32) (result i32)))
+      (memory (export "memory") 1)
+      (func (export "run") (result i32) (call $a (i32.const 40) (i32.const 2))))
+    (core instance $i (instantiate $m (with "e" (instance (export "x" (func $a))))))
+    (func (export "run") (result u32) (canon lift (core func $i "run"))))
+  (instance $s (instantiate $S))
+  (instance $c (instantiate $C (with "t:t/api" (instance $s))))
+  (export "run" (func $c "run")))"#
+        )
+    };
+    let control = wat("(type $t (tuple u8 u32))");
+    assert_eq!(run_unfused(&control), 42);
+    assert_fuses_to_the_same_answer("type defined in the callee", &control);
+
+    let aliased = wat("(alias outer 1 $outer (type $t))");
+    assert_eq!(run_unfused(&aliased), 42);
+    for strategy in STRATEGIES {
+        let err = fuse(&aliased, strategy, HandleTable::PerInstance).unwrap_err();
+        assert!(
+            err.contains("cannot resolve every type") && err.contains("#597"),
+            "{strategy:?}: {err}"
+        );
+    }
+}
