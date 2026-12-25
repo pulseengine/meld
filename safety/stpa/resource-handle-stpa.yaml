@@ -689,7 +689,7 @@ gap-analysis:
 # still references SR-25 because it discusses that existing requirement.
 # =============================================================================
 
-requirements:
+artifacts:
   - id: SR-RH-1
     type: requirement
     title: Correct borrow<T> handle conversion in adapters
@@ -846,7 +846,7 @@ requirements:
     tags: [stpa-derived, resource-handling]
     links:
       - type: derives-from
-        target: CC-A-23
+        target: CC-A-22
       - type: derives-from
         target: LS-RH-8
     fields:
