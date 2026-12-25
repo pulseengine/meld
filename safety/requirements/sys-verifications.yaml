@@ -158,3 +158,29 @@ artifacts:
     links:
       - type: verifies
         target: SYS-11
+
+  - id: SYSV-12
+    type: sys-verification
+    title: "Split and control for the M7, joined by meld with a stand-in estimator, give the same results on a recorded flight as before joining"
+    description: >
+      Split, control and a stand-in for the estimator, together with a
+      sample of the OS part, run through a recorded flight of 17,000 steps.
+      The flight was recorded in a simulation; the run says nothing about
+      other inputs. Each step is compared bit by bit with the same parts
+      before joining. Done with all flight parts in one memory and with a
+      memory for each part, each straight from meld and after loom. It ran
+      on 24 December 2026 on an Apple computer in wasmtime 51.0.2, not on
+      the flight computer's processor, in an emulator or on the board. What
+      it does NOT show: anything about time or about protection between the
+      parts, and nothing for the M4 or the third processor. The real
+      estimator is not in it, and the OS part is a sample. meld ran as an
+      unreleased version; its commit is not public. The four result files
+      are identified by their checksum (sha256, first 8 digits): c653f291
+      and 0179989b from meld, f742ed04 and 102be1a8 after loom 1.7.0.
+    status: approved
+    tags: ["step:jess:REQ-STEP-003"]
+    fields:
+      method: automated-test
+    links:
+      - type: verifies
+        target: SR-219
