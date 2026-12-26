@@ -6760,9 +6760,7 @@ impl FactStyleGenerator {
                     // the resource (not locally defines it), the cabi
                     // treats arg0 as a HANDLE — keep callee.new so the
                     // value lands in callee's namespace.
-                    let is_method_like = site.import_name.starts_with("[method]")
-                        || site.import_name.starts_with("[static]")
-                        || site.import_name.starts_with("[constructor]");
+                    let is_method_like = site.is_method_like();
                     let callee_new_func = if site.from_component != site.to_component
                         && caller_has_ht
                         && !is_method_like
@@ -6887,9 +6885,7 @@ impl FactStyleGenerator {
                 // with a sanity check that the callee has SOME ht for the
                 // resource_name (so the rep-only path has somewhere
                 // sensible to derive the rep from).
-                let is_method_like = site.import_name.starts_with("[method]")
-                    || site.import_name.starts_with("[static]")
-                    || site.import_name.starts_with("[constructor]");
+                let is_method_like = site.is_method_like();
                 let callee_has_any_ht = merged
                     .handle_tables
                     .iter()

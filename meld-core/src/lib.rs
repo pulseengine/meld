@@ -3622,6 +3622,43 @@ fn flatten_nested_components(
 /// Maps (importer_flat_idx, interface_name) → exporter_flat_idx.
 pub type WiringHints = std::collections::HashMap<(usize, String), usize>;
 
+/// The index of what `component` exports as `name`.
+fn exported_index(
+    component: &ParsedComponent,
+    name: &str,
+    kind: wasmparser::ComponentExternalKind,
+) -> Option<u32> {
+    component
+        .exports
+        .iter()
+        .find(|e| e.name == name && e.kind == kind)
+        .map(|e| e.index)
+}
+
+/// Record that `component` provides `index` under `name`, the name the outer
+/// component passes it to another sub-component by.
+///
+/// A component can export something else under that name. Then both stay, and
+/// [`resolver`] does not trace through the name.
+fn add_wired_export(
+    component: &mut ParsedComponent,
+    name: &str,
+    kind: wasmparser::ComponentExternalKind,
+    index: Option<u32>,
+) {
+    let known = component
+        .exports
+        .iter()
+        .any(|e| e.name == name && index.is_none_or(|i| e.kind == kind && e.index == i));
+    if !known {
+        component.exports.push(parser::ComponentExport {
+            name: name.to_string(),
+            kind,
+            index: index.unwrap_or(parser::UNKNOWN_EXPORT),
+        });
+    }
+}
+
 #[allow(clippy::collapsible_if)]
 fn propagate_outer_wiring(
     outer: &ParsedComponent,
@@ -3642,6 +3679,9 @@ fn propagate_outer_wiring(
         /// this is the sub-component index in the original (pre-flattened)
         /// sub_components list.
         sub_component_idx: Option<u32>,
+        /// The sub-component's export this instance is, or `None` when it is
+        /// the whole sub-component instance.
+        export_name: Option<String>,
     }
 
     // Build instance info map indexed by ABSOLUTE instance index (not just
@@ -3661,6 +3701,7 @@ fn propagate_outer_wiring(
                                 abs_idx as u32,
                                 InstanceInfo {
                                     sub_component_idx: Some(*component_index),
+                                    export_name: None,
                                 },
                             );
                         }
@@ -3669,6 +3710,7 @@ fn propagate_outer_wiring(
                                 abs_idx as u32,
                                 InstanceInfo {
                                     sub_component_idx: None,
+                                    export_name: None,
                                 },
                             );
                         }
@@ -3679,10 +3721,18 @@ fn propagate_outer_wiring(
                 // Chase alias: inherit the source instance's sub_component_idx
                 // so instantiation args referencing this alias are correctly wired.
                 if let Some(parser::ComponentAliasEntry::InstanceExport {
-                    instance_index, ..
+                    instance_index,
+                    name,
+                    ..
                 }) = outer.component_aliases.get(*alias_idx)
                 {
-                    if let Some(info) = instance_infos.get(instance_index).cloned() {
+                    if let Some(mut info) = instance_infos.get(instance_index).cloned() {
+                        // An instance inside an exported instance gets a name
+                        // no export has, so nothing is traced through it.
+                        info.export_name = Some(match info.export_name {
+                            None => name.clone(),
+                            Some(outer) => format!("{outer} . {name}"),
+                        });
                         instance_infos.insert(abs_idx as u32, info);
                     }
                 }
@@ -3767,19 +3817,18 @@ fn propagate_outer_wiring(
                                         ty: wasmparser::ComponentTypeRef::Instance(0),
                                     });
                             }
-                            if !result[source_flat_idx]
-                                .exports
-                                .iter()
-                                .any(|e| e.name == import_name)
-                            {
-                                result[source_flat_idx]
-                                    .exports
-                                    .push(parser::ComponentExport {
-                                        name: import_name.clone(),
-                                        kind: ComponentExternalKind::Instance,
-                                        index: 0,
-                                    });
-                            }
+                            let index = match &info.export_name {
+                                Some(name) => {
+                                    exported_index(&result[source_flat_idx], name, *arg_kind)
+                                }
+                                None => Some(parser::WHOLE_COMPONENT),
+                            };
+                            add_wired_export(
+                                &mut result[source_flat_idx],
+                                &import_name,
+                                ComponentExternalKind::Instance,
+                                index,
+                            );
                             // Record directed wiring hint
                             wiring_hints.insert((target_flat_idx, import_name), source_flat_idx);
                         }
@@ -3854,19 +3903,17 @@ fn propagate_outer_wiring(
                                             ty: wasmparser::ComponentTypeRef::Instance(0),
                                         });
                                 }
-                                if !result[source_flat_idx]
-                                    .exports
-                                    .iter()
-                                    .any(|e| e.name == import_name)
-                                {
-                                    result[source_flat_idx]
-                                        .exports
-                                        .push(parser::ComponentExport {
-                                            name: import_name.clone(),
-                                            kind: alias_res.kind,
-                                            index: 0,
-                                        });
-                                }
+                                let index = exported_index(
+                                    &result[source_flat_idx],
+                                    &alias_res.export_name,
+                                    alias_res.kind,
+                                );
+                                add_wired_export(
+                                    &mut result[source_flat_idx],
+                                    &import_name,
+                                    alias_res.kind,
+                                    index,
+                                );
                                 // Record directed wiring hint
                                 wiring_hints.insert(
                                     (target_flat_idx, import_name.clone()),
