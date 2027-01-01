@@ -53,7 +53,7 @@ jobs:
         # with 0 errors since #752. Tags up to v0.76.0 still carry the old
         # cited-source lists: regenerate those with the rivet-version input set
         # to v0.22.0.
-        uses: pulseengine/rivet/.github/actions/compliance@3422f42e8461b17ec08dcfb6be215535cc9ede38 # v0.43.3
+        uses: pulseengine/rivet/.github/actions/compliance@0ab5ee10ecdd3a6b9e92f1116a984f65e9c7cb7d # v0.44.1
         with:
           theme: dark
           rivet-version: ${{ inputs.rivet-version || 'v0.43.3' }}

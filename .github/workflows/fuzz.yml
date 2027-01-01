@@ -86,7 +86,7 @@ jobs:
       - name: Install nightly Rust
         # A dated nightly: cargo-fuzz needs nightly, and master of this
         # action requires the toolchain input.
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, toolchain pinned
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, toolchain pinned
         with:
           toolchain: nightly-2026-11-20
 
