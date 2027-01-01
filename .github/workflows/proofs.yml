@@ -160,7 +160,7 @@ jobs:
       # it locally (27 files, 230 libraries, no axioms outside the allowlist).
       # Move the pin in its own PR, after a local kernel check on the new rev.
       - name: Install Nix
-        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           nix_path: nixpkgs=https://github.com/NixOS/nixpkgs/archive/f13cc2263db2091fb4650f8029eb334455cbde33.tar.gz
 

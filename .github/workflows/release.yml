@@ -112,7 +112,7 @@ jobs:
           ref: ${{ needs.source.outputs.ref }}
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, toolchain pinned
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, toolchain pinned
         with:
           toolchain: 1.100.0
           targets: ${{ matrix.target }}
@@ -272,7 +272,7 @@ jobs:
           ref: ${{ needs.source.outputs.ref }}
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, toolchain pinned
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, toolchain pinned
         with:
           toolchain: 1.100.0
           targets: wasm32-wasip2
@@ -363,7 +363,7 @@ jobs:
       # transitively covers the SBOM. Adapts the synth reference manifest
       # path: meld's main crate is `meld-cli` (binary name `meld`).
       - name: Install Rust (for cargo-cyclonedx)
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, toolchain pinned
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, toolchain pinned
         with:
           toolchain: 1.100.0
 
@@ -478,7 +478,7 @@ jobs:
       #     --bundle SHA256SUMS.txt.cosign.bundle \
       #     SHA256SUMS.txt
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: 'v2.4.1'
 

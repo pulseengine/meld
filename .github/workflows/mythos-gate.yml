@@ -168,7 +168,7 @@ jobs:
       # status goes to the job summary there instead, below.
       - name: Post / refresh sticky comment
         if: steps.detect.outputs.tier5_touched == 'true' && github.event.pull_request.head.repo.full_name == github.repository
-        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3
+        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v3
         with:
           header: mythos-gate
           message: |
