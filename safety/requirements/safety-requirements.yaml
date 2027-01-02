@@ -3091,9 +3091,12 @@ artifacts:
       pointer. Because a bridge is not a pure identity forward, it shall be
       excluded from #304 identity inlining: wiring the caller straight to a
       differently-typed callee is itself a defect of this class.
+      A borrowed resource among the params shall reach the component that defines
+      it as its representation, as it does without a bridge.
       A signature mismatch meld cannot bridge soundly — an indirection inside the
-      results, a `post-return` that would free what they point at, resource
-      handle conversions, or an unknown return-area size — shall be a hard error
+      results, a `post-return` that would free what they point at, a resource
+      handle in the results that needs a conversion, or an unknown return-area
+      size — shall be a hard error
       naming the boundary and the reason. Emitting a module that fails validation
       while exiting 0 is prohibited — loud beats silent, the same stance the
       call-lowering seam already takes on a same-memory transcode (#361).
@@ -3131,10 +3134,15 @@ artifacts:
         in call_lowering.rs). Negative control run: with the bridge dispatch
         disabled, 3 of the 4 integration tests fail with the reported
         `type mismatch: expected f32, found i32` while the `--memory multi`
-        control stays green.
+        control stays green. Borrowed params:
+        meld-core/tests/same_memory_borrow_bridge.rs runs a method with two
+        borrows and a tuple result on a host whose handles differ from the
+        representations. It is red without the conversion, and with only the
+        first handle converted.
       references:
         - "https://github.com/pulseengine/meld/issues/390"
         - "meld-core/tests/record_boundary_390.rs"
+        - "meld-core/tests/same_memory_borrow_bridge.rs"
 
   - id: SR-72
     type: sw-req
