@@ -7389,8 +7389,13 @@ impl FactStyleGenerator {
                  indirections after a flat copy",
             ));
         }
-        if !options.resource_rep_calls.is_empty() || !options.resource_new_calls.is_empty() {
-            return Err(unbridgeable("the call carries resource handle conversions"));
+        // A borrowed handle among the params becomes the rep before the call, as
+        // in `generate_direct_adapter`. A handle in the results would have to be
+        // converted inside the return area, which this does not do.
+        if !options.resource_new_calls.is_empty() {
+            return Err(unbridgeable(
+                "the results carry resource handle conversions",
+            ));
         }
         if !site.requirements.result_pointer_pair_offsets.is_empty()
             || !site
@@ -7411,6 +7416,7 @@ impl FactStyleGenerator {
         // straight off the call — no scratch local.
         let retptr_local = callee_params as u32;
         let mut func = Function::new([]);
+        emit_resource_borrow_phase0(&mut func, &options.resource_rep_calls);
         func.instruction(&Instruction::LocalGet(retptr_local));
         for i in 0..callee_params {
             func.instruction(&Instruction::LocalGet(i as u32));

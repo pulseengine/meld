@@ -1264,6 +1264,9 @@ artifacts:
       guessed — over-copying and under-copying are both memory bugs), and
       `direct_with_mismatched_signatures_not_eligible`.
       No rebase flag is used by any of these — the defect is on the call axis.
+      meld-core/tests/same_memory_borrow_bridge.rs (1 test): two borrowed
+      params of a method with a tuple result reach the callee as their
+      representations, under shared and multi memory.
     status: implemented
     fields:
       method: automated-test
